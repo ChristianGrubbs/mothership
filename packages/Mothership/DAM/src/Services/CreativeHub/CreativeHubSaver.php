@@ -106,7 +106,7 @@ final class CreativeHubSaver
     }
 
     /** $name in at most $max characters, cutting the base name, never the extension: a name that lost its extension would no longer say what the file is. */
-    private static function fitName(string $name, int $max): string
+    public static function fitName(string $name, int $max): string
     {
         if (mb_strlen($name) <= $max) {
             return $name;
@@ -377,6 +377,53 @@ final class CreativeHubSaver
         return app(AssetAccessDecision::class)
             ->for(AccessContext::forAdmin($actor, AccessContext::PURPOSE_EDIT), $stack)
             ->allowed;
+    }
+
+    /**
+     * Why an MP4 or MOV cannot play, or null: its top-level boxes must cover the whole file and include `moov`
+     * (the index a render writes last; a render killed part way leaves `mdat` without it). Other types are not
+     * checked here. Shared by library_save in one request and the finalize job of one in parts.
+     *
+     * @throws \RuntimeException when the file cannot be opened
+     */
+    public static function unplayable(string $extension, string $path, int $length): ?string
+    {
+        if (! in_array($extension, ['mp4', 'mov', 'm4v'], true)) {
+            return null;
+        }
+        $handle = fopen($path, 'rb');
+        if ($handle === false) {
+            throw new \RuntimeException('The file cannot be opened to check it.');
+        }
+        try {
+            $offset = 0;
+            $moov = false;
+            while ($offset + 8 <= $length) {
+                fseek($handle, $offset);
+                $header = (string) fread($handle, 16);
+                $size = unpack('N', substr($header, 0, 4))[1];
+                $type = substr($header, 4, 4);
+                $headerLength = 8;
+                if ($size === 1) {
+                    $headerLength = 16;
+                    $size = $offset + 16 <= $length ? unpack('J', substr($header, 8, 8))[1] : 0;
+                } elseif ($size === 0) {
+                    $size = $length - $offset;
+                }
+                if ($size < $headerLength || $offset + $size > $length) {
+                    return 'its '.preg_replace('/[^\x20-\x7E]/', '?', $type).' box runs past the end of the file (it is cut short).';
+                }
+                $moov = $moov || $type === 'moov';
+                $offset += $size;
+            }
+        } finally {
+            fclose($handle);
+        }
+        if ($offset !== $length) {
+            return 'it ends with '.($length - $offset).' bytes that are not a whole box (it is cut short).';
+        }
+
+        return $moov ? null : 'it has no moov box, the index a finished render writes last.';
     }
 
     /**

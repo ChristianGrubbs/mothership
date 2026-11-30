@@ -12,8 +12,9 @@ and finalize job, and the completed upload is the asset. They act as the API key
 Agents normally reach this through a client:
 
 - `mothership upload` (the CLI) sends a large file in parts.
-- `library_save` through the local launcher does too. It ties its parts to its `request_id`; see
-  [mothership-mcp.md](mothership-mcp.md), "Large files go up in parts".
+- `library_save` through the local launcher does too, as a new asset or into a stack. It ties its parts to its
+  `request_id`; see [mothership-mcp.md](mothership-mcp.md), "Large files go up in parts", and "Saving in parts from
+  any client" for the same requests from a client of its own.
 
 ## Flow
 
