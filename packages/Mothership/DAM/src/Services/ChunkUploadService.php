@@ -16,6 +16,7 @@ use Mothership\DAM\Analytics\DamEvents;
 use Mothership\DAM\Filesystem\FileStorer;
 use Mothership\DAM\Helpers\AssetHelper;
 use Mothership\DAM\Jobs\FinalizeChunkUpload;
+use Mothership\DAM\Jobs\GenerateVideoPreviewProxy;
 use Mothership\DAM\Models\Asset;
 use Mothership\DAM\Models\AssetFile;
 use Mothership\DAM\Models\ChunkUpload;
@@ -25,6 +26,7 @@ use Mothership\DAM\Models\FileObject;
 use Mothership\DAM\Models\UploadRequest;
 use Mothership\DAM\Models\UploadSubmission;
 use Mothership\DAM\Models\UploadTracker;
+use Mothership\DAM\Services\CreativeHub\CreativeHubSaver;
 use Mothership\DAM\Services\Duplicates\UploadReceipt;
 use Mothership\DAM\Services\UploadRequests\GuestIntakeService;
 use Mothership\DAM\Support\ChunkUploadError;
@@ -33,6 +35,7 @@ use Mothership\DAM\Support\FolderUploadPaths;
 use Mothership\DAM\Support\Sha256File;
 use Mothership\DAM\Support\UploadRefusal;
 use Mothership\User\Models\Admin;
+use Symfony\Component\Mime\MimeTypes;
 
 class ChunkUploadService
 {
@@ -98,13 +101,15 @@ class ChunkUploadService
      * Start (or resume) a chunked upload that finishes as an attachment on `$asset` under `role`, not as a
      * new asset. The caller has already authorized the asset. A resumable row is reused only for the same
      * source file; a finished, failed, cancelled or expired one never is, so re-attaching a removed file works.
+     * `$tracker` binds the upload to one session (library_save in parts names its request that way); without one,
+     * as from the Library, it belongs to none.
      */
-    public function initializeAttachment(array $metadata, int $userId, Asset $asset): ChunkUpload
+    public function initializeAttachment(array $metadata, int $userId, Asset $asset, ?UploadTracker $tracker = null): ChunkUpload
     {
         $expectedBytes = $this->assertUploadable($metadata);
         $directoryId = (int) DB::table('dam_asset_directory')->where('asset_id', $asset->id)->orderBy('id')->value('directory_id');
         $identity = [
-            'upload_tracker_id' => null,
+            'upload_tracker_id' => $tracker?->id,
             'user_id'           => $userId,
             'directory_id'      => $directoryId,
             'original_name'     => $metadata['original_name'],
@@ -193,6 +198,8 @@ class ChunkUploadService
             'uuid'                => $uuid,
             'mime_type'           => $metadata['mime_type'] ?? null,
             'extension'           => strtolower(pathinfo($metadata['original_name'], PATHINFO_EXTENSION)) ?: null,
+            // library_save in parts: the finalize job checks the bytes as a one-request save does (checkContent()).
+            'check_content'       => (bool) ($metadata['check_content'] ?? false),
             'expected_bytes'      => $expectedBytes,
             'source_modified_ms'  => (int) $metadata['last_modified'],
             'source_fingerprint'  => $metadata['fingerprint'],
@@ -238,9 +245,10 @@ class ChunkUploadService
         }
 
         // An attachment is authorized by its asset (which may sit in several folders), re-checked on every
-        // chunk and on completion, so losing access mid-upload stops it.
+        // chunk and on completion, so losing access mid-upload stops it. Asked of the named uploader, not the
+        // admin session, so the REST twin (an API key's admin, no session) reaches its own attachment uploads.
         if ($upload->isAttachment()) {
-            if (! $this->canAttachTo((int) $upload->attach_asset_id)) {
+            if (! $this->uploaderMayAttach(userId: $userId, assetId: (int) $upload->attach_asset_id)) {
                 throw new ChunkUploadError(403, 'attach_forbidden', false, 'You can no longer add files to this asset.');
             }
 
@@ -849,6 +857,10 @@ class ChunkUploadService
                 throw new ChunkUploadError(422, 'forbidden_file', false, $reason ? UploadRefusal::message($reason) : 'The assembled file type is not allowed.', $reason);
             }
 
+            if ($upload->check_content) {
+                $this->checkContent(upload: $upload, localPath: $localPath, bytes: $copiedBytes);
+            }
+
             // Sanitize before hashing: an SVG's assembled-file digest would only be thrown away below, and
             // Sha256File's subprocess/file-scan machinery is wasted work for bytes about to be replaced.
             $sanitizeStartedAt = microtime(true);
@@ -871,6 +883,13 @@ class ChunkUploadService
                 $this->logHashed($upload, strlen($sanitized), 'sanitized', $sanitizeStartedAt);
             } else {
                 $sha256 = $this->hashAssembledFile($upload, $localPath, $copiedBytes);
+
+                // The sha256 the client sent for the whole file, before anything is published. A sanitized SVG is
+                // rewritten, so only its parts were checked (each against its own X-Chunk-SHA256).
+                if ($upload->check_content && ! hash_equals(strtolower((string) $upload->source_fingerprint), $sha256)) {
+                    throw new ChunkUploadError(422, 'checksum_mismatch', false, 'The assembled file does not match the sha256 that was sent.',
+                        UploadRefusal::make(code: 'checksum_mismatch', key: 'dam::app.admin.creative-hub.errors.parts-checksum'));
+                }
             }
 
             if ($output !== null) {
@@ -1066,8 +1085,35 @@ class ChunkUploadService
                 'sort'  => (int) AssetFile::where('dam_asset_id', $asset->id)->max('sort') + 1,
             ]);
 
+            if ($assetFile->wasRecentlyCreated) {
+                // As AttachmentLedger::attach does: a video added to a stack gets a preview proxy of its own.
+                GenerateVideoPreviewProxy::dispatchForMember($assetFile->refresh());
+            }
+
             return [$asset, $assetFile];
         });
+    }
+
+    /**
+     * library_save's checks of a one-request save (LibraryOperations::withStagedFile), on the assembled file before
+     * it is published: the bytes are what the name's extension says, and an MP4 or MOV is whole and holds its moov.
+     */
+    protected function checkContent(ChunkUpload $upload, string $localPath, int $bytes): void
+    {
+        $extension = (string) $upload->extension;
+        $detected = (string) (MimeTypes::getDefault()->guessMimeType($localPath) ?? 'application/octet-stream');
+
+        if (! CreativeHubSaver::contentMatches(detectedMime: $detected, extension: $extension, path: $localPath)) {
+            throw new ChunkUploadError(422, 'content_mismatch', false, 'The assembled bytes are not a .'.$extension.' file.',
+                UploadRefusal::make(code: 'content_mismatch', key: 'dam::app.admin.creative-hub.errors.parts-wrong-type', params: ['name' => (string) $upload->original_name, 'ext' => $extension, 'mime' => $detected]));
+        }
+
+        $unplayable = CreativeHubSaver::unplayable(extension: $extension, path: $localPath, length: $bytes);
+
+        if ($unplayable !== null) {
+            throw new ChunkUploadError(422, 'unplayable', false, 'The assembled file cannot be played.',
+                UploadRefusal::make(code: 'unplayable', key: 'dam::app.admin.creative-hub.errors.parts-unplayable', params: ['name' => (string) $upload->original_name, 'reason' => $unplayable]));
+        }
     }
 
     /** canAttachTo() for a named admin rather than the session user (Optimization\AssetOutputs' job-context rule). */

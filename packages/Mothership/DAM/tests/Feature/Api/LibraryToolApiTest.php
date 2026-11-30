@@ -239,14 +239,27 @@ it('answers another account\'s conversion like a missing one over REST', functio
  */
 function restChunkParts(string $uuid, string $bytes, int $chunkBytes, array $headers): void
 {
-    foreach (str_split($bytes, $chunkBytes) as $index => $chunk) {
-        $start = $index * $chunkBytes;
-        test()->withHeaders($headers)->call('PUT', route('admin.api.dam.assets.chunk_upload.store', [$uuid, $index]), server: [
-            'CONTENT_TYPE'        => 'application/octet-stream',
-            'HTTP_CONTENT_RANGE'  => sprintf('bytes %d-%d/%d', $start, $start + strlen($chunk) - 1, strlen($bytes)),
-            'HTTP_X_CHUNK_SHA256' => hash('sha256', $chunk),
-        ], content: $chunk)->assertOk()->assertJsonPath('success', true);
+    foreach (array_keys(str_split($bytes, $chunkBytes)) as $index) {
+        restChunkPart($uuid, $bytes, $index, $chunkBytes, $headers)->assertOk()->assertJsonPath('success', true);
     }
+}
+
+/** One part, as a client sends it: the raw bytes with Content-Range and X-Chunk-SHA256 ($part replaces its bytes). */
+function restChunkPart(string $uuid, string $bytes, int $index, int $chunkBytes, array $headers, ?string $part = null): TestResponse
+{
+    $start = $index * $chunkBytes;
+    $chunk = $part ?? substr($bytes, $start, $chunkBytes);
+    // call() sends only these server variables (no default headers), so the key goes here, and the guard is forgotten
+    // so it resolves this key, not the last request's.
+    app('auth')->forgetGuards();
+
+    return test()->call('PUT', route('admin.api.dam.assets.chunk_upload.store', [$uuid, $index]), server: [
+        'HTTP_AUTHORIZATION'  => $headers['Authorization'],
+        'HTTP_ACCEPT'         => 'application/json',
+        'CONTENT_TYPE'        => 'application/octet-stream',
+        'HTTP_CONTENT_RANGE'  => sprintf('bytes %d-%d/%d', $start, $start + strlen($chunk) - 1, strlen($bytes)),
+        'HTTP_X_CHUNK_SHA256' => hash('sha256', $chunk),
+    ], content: $chunk);
 }
 
 function finalizeRestChunks(string $uuid): void
@@ -316,17 +329,149 @@ it('saves a large file through library_save in parts, then replays the request_i
     $save(['sha256' => str_repeat('a', 64)])->assertStatus(409);
 });
 
-it('refuses a chunked library_save that names a stack, or sends the file as well', function () {
-    $path = ($this->png)('stack-part.png');
-    $bytes = (string) file_get_contents($path);
-    $upload = json_encode(['name' => 'stack-part.png', 'chunked' => ['size' => strlen($bytes), 'sha256' => hash('sha256', $bytes), 'last_modified' => 0]]);
-    $stack = hubAsset($this->folder);
-    $arguments = ['local_path' => $path, 'stack_asset_id' => (int) $stack->id, 'producer' => ['tool' => 'blender'], 'request_id' => (string) Str::uuid()];
+/** A chunked library_save as a phone or the launcher sends it: form fields arguments and upload, and no file. */
+function chunkedSave(array $headers, array $arguments, string $name, array $chunked): TestResponse
+{
+    app('auth')->forgetGuards();
 
-    $this->withHeaders($this->headers)->post(route('admin.api.dam.library_tools.save'), ['arguments' => json_encode($arguments), 'upload' => $upload])
-        ->assertStatus(422)->assertJsonPath('error', 'A file this large is saved as a new asset: pass folder_id instead of stack_asset_id. Joining a stack takes a file small enough for one request.');
+    return test()->withHeaders($headers)->post(route('admin.api.dam.library_tools.save'), [
+        'arguments' => json_encode($arguments),
+        'upload'    => json_encode(['name' => $name, 'chunked' => $chunked]),
+    ]);
+}
+
+/** The whole parts flow of one pending save: send every part, complete, run the finalize job. */
+function sendSaveParts(array $pending, string $bytes, array $headers): void
+{
+    restChunkParts($pending['uuid'], $bytes, (int) $pending['chunk_size'], $headers);
+    test()->withHeaders($headers)->postJson(route('admin.api.dam.assets.chunk_upload.complete', $pending['uuid']))->assertAccepted();
+    finalizeRestChunks($pending['uuid']);
+}
+
+/** An MP4 whose boxes are whole: ftyp and mdat, plus moov unless $moov is false (a render cut before its index). */
+function restMp4(bool $moov = true): string
+{
+    $box = fn (string $type, string $body): string => pack('N', 8 + strlen($body)).$type.$body;
+
+    return $box('ftyp', 'isom'.pack('N', 512).'isomiso2mp41').$box('mdat', str_repeat("\x01", 200)).($moov ? $box('moov', str_repeat("\x00", 40)) : '');
+}
+
+it('saves a large file into a stack through library_save in parts, resends a part safely, then replays the request_id', function () {
+    config(['dam.explorer.upload.chunk_bytes' => 64]);
+    $stack = hubAsset($this->folder);
+    $path = ($this->png)('clip-poster.png', 32);
+    $bytes = (string) file_get_contents($path);
+    $arguments = ['local_path' => $path, 'stack_asset_id' => (int) $stack->id, 'producer' => ['tool' => 'filmcraft-duo', 'version' => '0.2'], 'tags' => ['Duo'], 'request_id' => (string) Str::uuid()];
+    $chunked = ['size' => strlen($bytes), 'sha256' => hash('sha256', $bytes), 'last_modified' => 1_788_864_000_000];
+    $members = fn (): int => DB::table('dam_asset_files')->where('dam_asset_id', $stack->id)->count();
+    $before = $members();
+
+    $pending = chunkedSave($this->headers, $arguments, 'clip-poster.png', $chunked)->assertStatus(202)->assertJsonPath('upload.state', 'receiving')->json('upload');
+    expect(chunkedSave($this->headers, $arguments, 'clip-poster.png', $chunked)->assertStatus(202)->json('upload.uuid'))->toBe($pending['uuid']);
+    // A part sent twice is stored once; the same index with other bytes is refused.
+    restChunkPart($pending['uuid'], $bytes, 0, 64, $this->headers)->assertOk();
+    restChunkPart($pending['uuid'], $bytes, 0, 64, $this->headers)->assertOk();
+    restChunkPart($pending['uuid'], $bytes, 0, 64, $this->headers, str_repeat('x', 64))->assertStatus(409)->assertJsonPath('code', 'chunk_conflict');
+    expect(chunkedSave($this->headers, $arguments, 'clip-poster.png', $chunked)->assertStatus(202)->json('upload.received_indices'))->toBe([0]);
+    sendSaveParts($pending, $bytes, $this->headers);
+
+    $first = chunkedSave($this->headers, $arguments, 'clip-poster.png', $chunked)->assertOk()->json('result');
+    expect($first)->toMatchArray(['asset_id' => (int) $stack->id, 'name' => 'clip-poster.png', 'stack' => true, 'cover_changed' => false, 'sha256' => $chunked['sha256'], 'source_sha256' => $chunked['sha256'], 'size' => strlen($bytes), 'tags' => ['Duo'], 'replayed' => false])
+        ->and($first['file_id'])->toBeInt()
+        ->and($members())->toBe($before + 1)
+        ->and(DB::table('dam_asset_files')->where('id', $first['file_id'])->value('role'))->toBe('alternate');
+    $again = chunkedSave($this->headers, $arguments, 'clip-poster.png', $chunked)->assertOk()->json('result');
+    expect($again['replayed'])->toBeTrue()->and($again['file_id'])->toBe($first['file_id'])->and($members())->toBe($before + 1);
+    $saved = DB::table('dam_creative_hub_saves')->where('request_id', strtolower($arguments['request_id']))->first();
+    expect((int) $saved->asset_file_id)->toBe($first['file_id'])
+        ->and(json_decode((string) $saved->evidence, true))->toMatchArray(['producer' => 'filmcraft-duo', 'producer_version' => '0.2']);
+
+    // The stack lists the member with its producer, as after a one-request stack save.
+    $listed = ($this->send)('admin.api.dam.library_tools.list_stack', ['asset_id' => (int) $stack->id])->assertOk()->json('result.files');
+    expect(collect($listed)->firstWhere('file_id', $first['file_id']))->toMatchArray(['sha256' => $chunked['sha256'], 'producer' => 'filmcraft-duo']);
+
+    // The same request_id for another stack, or for a new asset, is a different save.
+    $elsewhere = hubAsset($this->folder);
+    chunkedSave($this->headers, ['stack_asset_id' => (int) $elsewhere->id] + $arguments, 'clip-poster.png', $chunked)->assertStatus(409);
+    $asNew = $arguments;
+    unset($asNew['stack_asset_id']);
+    chunkedSave($this->headers, $asNew + ['folder_id' => (int) $this->folder->id], 'clip-poster.png', $chunked)->assertStatus(409);
+});
+
+it('saves a whole MP4 in parts and refuses, before publishing, one cut short, one that is not its type, or one whose sha256 is wrong', function () {
+    config(['dam.explorer.upload.chunk_bytes' => 64]);
+    $save = function (string $name, string $bytes, ?string $sha256 = null, array $extra = []): TestResponse {
+        // A stack save names stack_asset_id in place of folder_id.
+        $destination = $extra === [] ? ['folder_id' => (int) $this->folder->id] : [];
+        $arguments = ['local_path' => '/private/var/mobile/'.$name, ...$destination, 'producer' => ['tool' => 'filmcraft-duo'], 'request_id' => (string) Str::uuid(), ...$extra];
+        $chunked = ['size' => strlen($bytes), 'sha256' => $sha256 ?? hash('sha256', $bytes), 'last_modified' => 0];
+        $pending = chunkedSave($this->headers, $arguments, $name, $chunked)->assertStatus(202)->json('upload');
+        sendSaveParts($pending, $bytes, $this->headers);
+
+        return chunkedSave($this->headers, $arguments, $name, $chunked);
+    };
+    $assets = fn (): int => Asset::query()->count();
+
+    $whole = $save('take-1.mp4', restMp4())->assertOk()->json('result');
+    expect($whole['name'])->toBe('take-1.mp4')->and($whole['sha256'])->toBe(hash('sha256', restMp4()));
+    $count = $assets();
+
+    $save('take-2.mp4', restMp4(moov: false))->assertStatus(422)
+        ->assertJsonPath('error', 'The upload failed (unplayable: take-2.mp4 cannot be played: it has no moov box, the index a finished render writes last.), so nothing was saved. Save again with a new request_id.');
+    $save('notes.mp4', str_repeat("plain text, not a video\n", 12))->assertStatus(422)
+        ->assertJsonPath('error', fn (string $error): bool => str_starts_with($error, 'The upload failed (content_mismatch: The bytes of notes.mp4 are not a .mp4 file'));
+    $save('take-3.mp4', restMp4(), str_repeat('b', 64))->assertStatus(422)
+        ->assertJsonPath('error', 'The upload failed (checksum_mismatch: The file put together from its parts does not match the sha256 that was sent.), so nothing was saved. Save again with a new request_id.');
+    // Into a stack, a refused file adds no member either.
+    $stack = hubAsset($this->folder);
+    $save('take-4.mp4', restMp4(moov: false), null, ['stack_asset_id' => (int) $stack->id])->assertStatus(422);
+    expect($assets())->toBe($count + 1)
+        ->and(DB::table('dam_asset_files')->where('dam_asset_id', $stack->id)->where('role', 'alternate')->count())->toBe(0);
+});
+
+it('expires an abandoned save in parts and removes its parts, and the request_id then answers that', function () {
+    config(['dam.explorer.upload.chunk_bytes' => 64]);
+    $bytes = (string) file_get_contents(($this->png)('abandoned.png', 32));
+    $arguments = ($this->saveArguments)($this->scratch.'/in/abandoned.png');
+    $chunked = ['size' => strlen($bytes), 'sha256' => hash('sha256', $bytes), 'last_modified' => 0];
+    $pending = chunkedSave($this->headers, $arguments, 'abandoned.png', $chunked)->assertStatus(202)->json('upload');
+    restChunkPart($pending['uuid'], $bytes, 0, 64, $this->headers)->assertOk();
+    expect(DB::table('dam_chunk_upload_parts')->count())->toBe(1);
+
+    $this->travel((int) config('dam.explorer.upload.stale_hours') + 1)->hours();
+    $this->artisan('dam:uploads:expire')->assertSuccessful();
+
+    expect(ChunkUpload::query()->where('uuid', $pending['uuid'])->value('state'))->toBe('expired')
+        ->and(DB::table('dam_chunk_upload_parts')->count())->toBe(0);
+    chunkedSave($this->headers, $arguments, 'abandoned.png', $chunked)->assertStatus(422)
+        ->assertJsonPath('error', 'The upload for this request_id was expired before it finished, so nothing was saved. Save again with a new request_id.');
+    expect(Asset::query()->where('file_name', 'abandoned.png')->exists())->toBeFalse();
+});
+
+it('refuses a save in parts, and its parts, to a key without the upload scope', function () {
+    config(['dam.explorer.upload.chunk_bytes' => 64]);
+    $stack = hubAsset($this->folder);
+    $bytes = (string) file_get_contents(($this->png)('scoped-part.png', 32));
+    $chunked = ['size' => strlen($bytes), 'sha256' => hash('sha256', $bytes), 'last_modified' => 0];
+    $arguments = ['local_path' => '/clip/scoped-part.png', 'stack_asset_id' => (int) $stack->id, 'producer' => ['tool' => 'filmcraft-duo'], 'request_id' => (string) Str::uuid()];
+    $reader = libraryToolHeaders(hubMember($this->folder, LIBRARY_REST_KEYS), 'custom', ['api.dam', 'api.dam.assets']);
+
+    chunkedSave($reader, $arguments, 'scoped-part.png', $chunked)->assertForbidden();
+    expect(ChunkUpload::query()->count())->toBe(0);
+
+    // Another key's upload: a reader cannot send its parts either.
+    $pending = chunkedSave($this->headers, $arguments, 'scoped-part.png', $chunked)->assertStatus(202)->json('upload');
+    restChunkPart($pending['uuid'], $bytes, 0, 64, $reader)->assertForbidden();
+    expect(DB::table('dam_chunk_upload_parts')->count())->toBe(0);
+});
+
+it('refuses a chunked library_save that sends the file as well', function () {
+    $path = ($this->png)('both.png');
+    $bytes = (string) file_get_contents($path);
+    $upload = json_encode(['name' => 'both.png', 'chunked' => ['size' => strlen($bytes), 'sha256' => hash('sha256', $bytes), 'last_modified' => 0]]);
+
     $this->withHeaders($this->headers)->post(route('admin.api.dam.library_tools.save'), [
-        'arguments' => json_encode(($this->saveArguments)($path)), 'upload' => $upload, 'file' => new UploadedFile($path, 'stack-part.png', null, null, true),
+        'arguments' => json_encode(($this->saveArguments)($path)), 'upload' => $upload, 'file' => new UploadedFile($path, 'both.png', null, null, true),
     ])->assertStatus(422);
     expect(ChunkUpload::query()->count())->toBe(0);
 });

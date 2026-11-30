@@ -63,18 +63,21 @@ runs one copy per open agent session, and at about 100 MB of PHP per copy that i
   1. The launcher reads the file once for its sha256, then posts the arguments with the JSON field `upload` set to
      `{"name", "chunked": {"size", "sha256", "last_modified"}}` and no file (form-encoded).
   2. Until the save's upload is completed the server answers **202** `{"upload": status}`: the `request_id` names one
-     create-only chunk upload into `folder_id`, opened on the first call and resumed on every later one.
+     chunk upload, opened on the first call and resumed on every later one. With `folder_id` it is a create-only upload
+     of a new asset; with `stack_asset_id` it finishes as a new member of that stack (cover unchanged).
   3. The launcher sends each part the status does not list as received, straight from `local_path` (no snapshot), each
      with its own `X-Chunk-SHA256`, then completes the upload, and polls the same call while the site assembles it.
-  4. Once completed, the server checks the stored bytes against the sent sha256 and makes the published asset this
-     save: the same claim, record, title, tags, links and `replayed` as a save in one request. A retry with the same
-     `request_id`, even from a new launcher process, resumes or replays it; a file that changes while it is sent is
-     refused.
+  4. Once completed, the published asset (or the new stack member) becomes this save: the same claim, record, title,
+     tags, links and `replayed` as a save in one request. A retry with the same `request_id`, even from a new launcher
+     process, resumes or replays it; a file that changes while it is sent is refused.
 
-  Only a new asset (`folder_id`): `stack_asset_id` needs a file small enough for one request. A save in parts skips the
-  extension-content and playability checks of a one-request save, which need the whole file on the server before it is
-  published; the upload's own forbidden-file check applies. `library_vectorize` takes images up to 20 MiB and refuses a
-  larger file before anything is sent. Fetches have no size limit.
+  The finalize job runs a one-request save's checks on the assembled file before it publishes anything: the bytes
+  must be what the name's extension says (`CreativeHubSaver::contentMatches`), an MP4, MOV or M4V must be whole and
+  hold its `moov` index, and the whole file must match the sent sha256. A refused file publishes nothing and adds no
+  stack member; the next call with that `request_id` answers 422 with the reason. The upload's own forbidden-file
+  check applies too. `library_vectorize` takes images up to 20 MiB and refuses a larger file before anything is sent.
+  Fetches have no size limit. Any HTTPS client can save in parts the same way; see "Saving in parts from any client"
+  below for the exact requests.
 - **The tool list cannot drift unnoticed.** `tests/Feature/MothershipMcpLibraryTest.php` compares the manifest with the
   server's code. After a change to the tools, regenerate it in a full checkout with `launcher.py --write-manifest`, which
   runs that checkout's stdio server; `launcher.py --check-manifest` exits 1 when the two differ.
@@ -94,6 +97,104 @@ runs one copy per open agent session, and at about 100 MB of PHP per copy that i
 | `MOTHERSHIP_MCP_PHP` | The PHP binary `--write-manifest` and `--check-manifest` run (default `php`). Not used while serving. |
 | `MOTHERSHIP_MCP_LAUNCHER_LOG` | `1` or `true` writes redacted JSONL: operation, outcome, HTTP status, size and timing, never a credential, token, path, name, title or byte content. |
 | `MOTHERSHIP_MCP_LAUNCHER_LOG_PATH` | Where that log goes (default `~/Library/Logs/mothership-mcp-launcher.jsonl`). |
+
+### Saving in parts from any client
+
+This is the launcher's large-file save written out for a client of its own, such as a phone app saving a multi-GB
+video. Every request carries `Authorization: Bearer <access token>` and `Accept: application/json`; `$SITE` is the
+site's address. The key needs `api.dam.assets.upload` (for `library_save` and the chunk routes), and its admin the
+permissions under Tools: for a new asset `dam.asset.upload` and access to the folder; for a stack member
+`dam.asset.files.store`, `dam.asset.edit` and edit access to the stack asset. Limits: one request body at most 96 MiB
+(the site's PHP; about 100 MB through its proxy), a file at most `DAM_UPLOAD_MAX_FILE_BYTES` (20 GiB). The server
+decides the part size (`chunk_size`, 32 MiB by default), so a client reads it from the status and never picks its own.
+
+**1. Ask to save.** `POST $SITE/api/v1/rest/library/tools/save`, `Content-Type: application/x-www-form-urlencoded`
+(or `multipart/form-data` with no file part), two form fields, each a JSON string:
+
+- `arguments`: the tool arguments.
+  - `local_path` (required, any absolute path; the server never opens it).
+  - `request_id`: a UUID the client keeps for this file until it gets a 200, and reuses on every call and retry.
+  - `producer`: `{"tool": "filmcraft-duo", "app": ..., "version": ...}`; `tool` is required.
+  - Either `folder_id` (a new asset) or `stack_asset_id` (a new member of that asset's stack).
+  - Optional, as for any save: `name` (overrides the file name; must carry an extension), `title` (new asset only),
+    `tags`, `provenance`, `notes`, `evidence`.
+- `upload`: `{"name": "IMG_0412.MOV", "chunked": {"size": 4294967296, "sha256": "<64 hex>", "last_modified": 1788864000000}}`.
+  `size` is in bytes (an integer above 0), `sha256` is of the whole file, `last_modified` is in milliseconds (an
+  integer, 0 when unknown). The three must stay the same on every call for this `request_id`.
+
+```bash
+curl -sS "$SITE/api/v1/rest/library/tools/save" -H "Authorization: Bearer $TOKEN" -H 'Accept: application/json' \
+  --form-string 'arguments={"local_path": "/clip/IMG_0412.MOV", "stack_asset_id": 5599, "producer": {"tool": "filmcraft-duo"}, "request_id": "0b6f6a2e-4a4e-4d1a-9d55-3b8d1f2f7a10"}' \
+  --form-string 'upload={"name": "IMG_0412.MOV", "chunked": {"size": 4294967296, "sha256": "<64 hex>", "last_modified": 1788864000000}}'
+```
+
+Until the upload is completed this answers **202** with `{"upload": status}`:
+
+```json
+{"upload": {"uuid": "7d1c…", "state": "receiving", "expected_bytes": 4294967296, "received_bytes": 0,
+  "finalization_bytes": 0, "chunk_size": 33554432, "chunk_count": 128, "received_indices": [],
+  "asset_id": null, "asset_file_id": null, "failure_code": null, "failure_reason": null,
+  "expires_at": "2026-11-30T12:00:00.000000Z"}}
+```
+
+`state` is `receiving`, `queued` or `assembling` while the call answers 202. Asking again with the same arguments
+reaches the same upload (the same `uuid`), so a client that lost its place asks again and reads `received_indices`.
+
+**2. Send each missing part.** For each index from 0 to `chunk_count - 1` not in `received_indices`:
+`PUT $SITE/api/v1/rest/assets/upload/chunks/{uuid}/{index}`, the raw bytes as the body.
+
+- `Content-Type: application/octet-stream`.
+- `Content-Range: bytes <start>-<end>/<size>`, where `start = index * chunk_size` and
+  `end = min(start + chunk_size, size) - 1`.
+- `X-Chunk-SHA256: <64 hex of this part's bytes>`.
+
+It answers 200 with `{"success": true, "code": null, "message", "retryable": false, "upload": status}` (this status
+also carries the chunk routes' `duplicate`, `similar`, `published_note` and `file_name`; a client may ignore them).
+Sending a part again is safe: the same bytes answer 200 and are stored once. Refusals are `{"success": false, "code", "message", "retryable", "upload": null}`:
+
+- 422 `invalid_chunk_range`, `invalid_chunk_length`, `invalid_chunk_checksum` or `chunk_checksum_mismatch`: the
+  part did not arrive as described. Send it again.
+- 409 `chunk_conflict`: other bytes are already stored at that index. The file changed; start a new save with a new
+  `request_id`.
+- 409 `upload_not_receiving` or `upload_expired`: ask to save again (step 1) to read the state.
+- 507 with `retryable: true`: the part was not stored; send it again.
+
+Parts may go in any order, one at a time or several at once.
+
+**3. Complete.** `POST $SITE/api/v1/rest/assets/upload/chunks/{uuid}/complete` (no body) answers 202 once every
+part is in, and queues assembly (200 when it is already completed). 422 `upload_incomplete` means a part is missing (step 1 lists which). Asking again
+is harmless.
+
+**4. Ask again until it is saved.** Repeat step 1 with the same fields, every few seconds. Assembly takes about as
+long as copying and hashing the file once. While it runs the answer is 202 (`queued`, then `assembling`). Then:
+
+- **200, a new asset**: `{"result": {...}}`, the same result as a save in one request:
+  `asset_id`, `name`, `renamed_from` (when the folder already had that name), `title`, `folder_id`, `sha256`,
+  `size`, `source_sha256`, `source_size`, `tags`, `derived_from`, `replayed`, `url`, `next`.
+- **200, a stack member**: `{"result": {...}}` with `asset_id` (the stack asset), `file_id` (the new member),
+  `name`, `renamed_from` (when the stack had another file of that name), `sha256`, `size`, `source_sha256`,
+  `source_size`, `stack: true`, `cover_changed: false`, `tags`, `derived_from`, `url`, `note`, `replayed`.
+- `replayed` is `false` the first time and `true` on every later call with that `request_id`, which always answers
+  the same result.
+- **422** `{"error": "..."}`: the save is refused and nothing was published, for example
+  `The upload failed (unplayable: IMG_0412.MOV cannot be played: it has no moov box, the index a finished render
+  writes last.), so nothing was saved. Save again with a new request_id.` Codes in that sentence:
+  `content_mismatch` (the bytes are not the extension's type), `unplayable` (an MP4/MOV/M4V cut short or without
+  `moov`), `checksum_mismatch` (the assembled file is not the sent sha256) and `forbidden_file`. An upload nobody
+  finished expires after `DAM_UPLOAD_STALE_HOURS` (12 by default): its parts are removed by the hourly
+  `dam:uploads:expire`, and the `request_id` then answers 422 `The upload for this request_id was expired before it
+  finished, …`. Start again with a new `request_id`.
+- **409**: the `request_id` was already used for other bytes, another name or another destination.
+- **403** `{"error": "This action is unauthorized"}`: the key lacks `api.dam.assets.upload`, or the admin lacks a
+  permission above. **404** `{"error": "Not found."}`: the folder or stack asset is missing or hidden.
+
+**Cancel** (optional): `DELETE $SITE/api/v1/rest/assets/upload/chunks/{uuid}` drops an unfinished upload and its
+parts; that `request_id` then answers 422 (`cancelled`).
+
+For a Project saved as a Stack (cover asset first, then its media and project file), save the cover as a new asset
+with `folder_id`, then each other file with `stack_asset_id` set to the cover's `asset_id`, each under its own
+`request_id`. A file small enough for one request may still be sent whole, as the multipart field `file`
+(the launcher's "Files in"); both forms give the same result.
 
 ### Keychain items
 
