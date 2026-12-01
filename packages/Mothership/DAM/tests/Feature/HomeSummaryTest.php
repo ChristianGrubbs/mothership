@@ -576,14 +576,14 @@ it('reads a remote store from a fresh capacity file', function () {
     $this->getJson('/admin/home/summary')->assertOk()->assertJsonPath('storage.used', 600);
 });
 
-it('says a remote store is unreachable without a trustworthy capacity file', function (?array $capacity) {
+it('says the remote capacity is unavailable without a trustworthy capacity file', function (?array $capacity) {
     homeRemoteStore($capacity);
 
     $this->getJson('/admin/home/data/storage')->assertOk()
         ->assertJsonPath('available', false)
         ->assertJsonPath('free', null)
         ->assertJsonPath('total', null)
-        ->assertJsonPath('message', 'Umbrel unreachable');
+        ->assertJsonPath('message', 'Umbrel capacity unavailable');
     $this->getJson('/admin/home/summary')->assertOk()
         ->assertJsonPath('storage.available', false)
         ->assertJsonPath('storage.reason', 'store-unreachable');

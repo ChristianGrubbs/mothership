@@ -200,6 +200,8 @@ services:
     environment:
       <<: *app-environment
       QUEUE_WORKER_CONNECTION: panorama
+      # A multi-GB publish can occupy one worker for minutes while the next upload is ready.
+      STUDIO_WORKER_COUNT: "2"
     command: ["/studio-runtime/worker-supervisor.sh", "php", "artisan", "queue:work", "panorama",
               "--queue=panorama,video-preview", "--tries=1"]
 

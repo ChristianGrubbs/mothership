@@ -1856,7 +1856,7 @@ class Stack:
                 cpus=4,
                 memory="6G",
                 env_file=self.config.env_file,
-                env=application_env + ("QUEUE_WORKER_CONNECTION=panorama",),
+                env=application_env + ("QUEUE_WORKER_CONNECTION=panorama", "STUDIO_WORKER_COUNT=2"),
                 mounts=(storage_mount, worker_runtime_mount),
                 user=runtime_user,
                 workdir="/var/www/html",

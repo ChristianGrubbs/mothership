@@ -20,7 +20,7 @@ class LargeRasterPreviewService
         'image/webp' => 'webp',
     ];
 
-    private const SOURCE_MIMES = ['image/jpeg', 'image/png'];
+    private const SOURCE_MIMES = ['image/jpeg', 'image/png', 'image/tiff'];
 
     /** The pixel count from which a raster is libvips's, not GD's (`mothership.large_raster_preview_pixels`). */
     public static function pixelThreshold(): int
@@ -30,7 +30,8 @@ class LargeRasterPreviewService
 
     /**
      * Generate a bounded derivative with libvips when GD would need to decode an
-     * oversized raster in PHP. Returns false when the ordinary GD path should be used.
+     * oversized raster in PHP or the source is TIFF, which GD cannot decode.
+     * Returns false when the ordinary GD path should be used.
      *
      * `$localSource` is a real path the caller already staged (ContentStore::localPath(), ADR 0009); then
      * `$sourcePath` is not read and `$disk` only receives the derivative.
@@ -68,26 +69,33 @@ class LargeRasterPreviewService
             }
 
             $sourceInfo = @getimagesize($inputPath);
-            if (! $sourceInfo) {
-                return false;
-            }
-            $sourceMime = $sourceInfo['mime'] ?? null;
+            $sourceMime = $sourceInfo['mime'] ?? match (@file_get_contents($inputPath, false, null, 0, 4)) {
+                "II\x2B\x00", "MM\x00\x2B" => 'image/tiff',
+                default                    => null,
+            };
             if (! in_array($sourceMime, self::SOURCE_MIMES, true)) {
                 return false;
             }
             // A `.webp` destination (see DerivativeImages) gets WebP bytes; any other
             // destination keeps the source format so path and content stay coherent.
-            $outputMime = str_ends_with(strtolower($destinationPath), '.webp') ? 'image/webp' : $sourceMime;
+            $isTiff = $sourceMime === 'image/tiff';
+            $outputAsWebp = str_ends_with(strtolower($destinationPath), '.webp');
+            if ($isTiff && ! $outputAsWebp) {
+                throw new RuntimeException('A TIFF derivative must have a WebP destination.');
+            }
+            $outputMime = $outputAsWebp ? 'image/webp' : $sourceMime;
             $suffix = self::OUTPUT_SUFFIX_BY_MIME[$outputMime];
 
-            [$sourceWidth, $sourceHeight] = [(int) $sourceInfo[0], (int) $sourceInfo[1]];
-            if (($sourceWidth * $sourceHeight) < self::pixelThreshold()) {
+            $sourceWidth = $sourceInfo[0] ?? null;
+            $sourceHeight = $sourceInfo[1] ?? null;
+            if (! $isTiff && $sourceWidth * $sourceHeight < self::pixelThreshold()) {
                 return false;
             }
 
             $outputPath = $this->temporaryOutputPath($suffix);
             $command = [
-                'vips', 'thumbnail', $inputPath, $outputPath, (string) $maxSize,
+                'vips', 'thumbnail', $isTiff ? $inputPath.'[page=0,n=1]' : $inputPath,
+                $isTiff ? $outputPath.'[strip]' : $outputPath, (string) $maxSize,
                 '--height', (string) $maxSize,
                 '--size', 'down',
             ];
@@ -106,7 +114,7 @@ class LargeRasterPreviewService
             $outputInfo = @getimagesize($outputPath);
             if (
                 ! $outputInfo
-                || ($outputInfo['mime'] ?? null) !== $outputMime
+                || $outputInfo['mime'] !== $outputMime
                 || max((int) $outputInfo[0], (int) $outputInfo[1]) > $maxSize
             ) {
                 throw new RuntimeException('libvips generated an invalid large raster derivative.');

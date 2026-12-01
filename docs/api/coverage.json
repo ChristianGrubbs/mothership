@@ -1,18 +1,18 @@
 {
-  "accounted": 1621,
+  "accounted": 1622,
   "counts": {
     "api": 307,
     "authentication": 10,
     "head-alias": 498,
     "health": 1,
-    "internal": 761,
+    "internal": 762,
     "page": 2,
     "public-link": 40,
     "static": 2,
     "unsupported": 0
   },
   "missing": [],
-  "registered": 1621,
+  "registered": 1622,
   "routes": [
     {
       "id": "DELETE * /admin/ai-agent/agents/{id}",
@@ -6236,6 +6236,11 @@
     },
     {
       "id": "POST * /admin/dam/assets/{asset}/merge",
+      "kind": "internal",
+      "reason": "Browser/session, installer or framework implementation interface; not a supported bearer integration operation. Actual middleware remains in the route inventory."
+    },
+    {
+      "id": "POST * /admin/dam/assets/{asset}/merge/preview",
       "kind": "internal",
       "reason": "Browser/session, installer or framework implementation interface; not a supported bearer integration operation. Actual middleware remains in the route inventory."
     },

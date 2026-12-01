@@ -312,7 +312,7 @@ Route::group([
         Route::controller(AssetMergeController::class)->group(function () {
             Route::get('/{asset}/merges', 'index')
                 ->name('admin.dam.assets.merges.index')->where('asset', '[0-9]+');
-            Route::get('/{asset}/merge/preview', 'preview')
+            Route::match(['GET', 'HEAD', 'POST'], '/{asset}/merge/preview', 'preview')
                 ->name('admin.dam.assets.merges.preview')->where('asset', '[0-9]+');
             Route::post('/{asset}/merge', 'store')
                 ->name('admin.dam.assets.merges.store')->where('asset', '[0-9]+');

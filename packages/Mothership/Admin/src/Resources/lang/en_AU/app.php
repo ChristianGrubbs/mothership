@@ -2519,7 +2519,7 @@ return [
                 'settings'            => 'Settings',
                 'storage'             => 'Library storage',
                 'storage-used'        => ':used of :total used',
-                'storage-unreachable' => ':store unreachable',
+                'storage-unreachable' => ':store capacity unavailable',
                 'search'              => 'Search assets, collections, people',
                 'search-key'          => 'Search shortcut',
                 'theme'               => 'Appearance',

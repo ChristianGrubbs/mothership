@@ -47,7 +47,7 @@ class AssetMergeController
     public function preview(Request $request, int $asset): JsonResponse
     {
         $this->assertMayEdit();
-        [$destination, $sources] = $this->gate->participants($asset, MergeGate::sourceIds($request->query('sources'), $asset));
+        [$destination, $sources] = $this->gate->participants($asset, MergeGate::sourceIds($request->input('sources'), $asset));
         $review = self::review(request: $request, keyField: 'review_key', membersField: 'review_members');
 
         if ($review !== null) {

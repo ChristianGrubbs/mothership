@@ -9771,6 +9771,15 @@
     "reviewed": true
   },
   {
+    "id": "POST * /admin/dam/assets/{asset}/merge/preview",
+    "kind": "internal",
+    "reason": "Browser/session, installer or framework implementation interface; not a supported bearer integration operation. Actual middleware remains in the route inventory.",
+    "sources": [
+      "packages/Mothership/DAM/src/Http/Controllers/Asset/AssetMergeController.php"
+    ],
+    "reviewed": true
+  },
+  {
     "id": "POST * /admin/dam/assets/{asset}/merges/{merge}/finalize",
     "kind": "internal",
     "reason": "Browser/session, installer or framework implementation interface; not a supported bearer integration operation. Actual middleware remains in the route inventory.",

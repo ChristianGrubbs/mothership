@@ -12,7 +12,7 @@ use Mothership\DAM\Services\HomeTelemetry;
 
 /**
  * Free and total bytes of the library's store. A local disk is measured directly. A store on another machine is read
- * from the capacity file a host process keeps current; without a fresh file the store reads as unreachable.
+ * from the capacity file a host process keeps current. A stale file only tells us capacity is unavailable.
  */
 class HomeStorageReading
 {

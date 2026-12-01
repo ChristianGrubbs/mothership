@@ -21222,6 +21222,23 @@
         "source": "packages/Mothership/DAM/src/Http/Controllers/Asset/AssetMergeController.php"
     },
     {
+        "id": "POST * /admin/dam/assets/{asset}/merge/preview",
+        "method": "POST",
+        "domain": "*",
+        "uri": "/admin/dam/assets/{asset}/merge/preview",
+        "name": "admin.dam.assets.merges.preview",
+        "action": "Mothership\\DAM\\Http\\Controllers\\Asset\\AssetMergeController@preview",
+        "middleware": [
+            "web",
+            "admin",
+            "dam"
+        ],
+        "wheres": {
+            "asset": "[0-9]+"
+        },
+        "source": "packages/Mothership/DAM/src/Http/Controllers/Asset/AssetMergeController.php"
+    },
+    {
         "id": "POST * /admin/dam/assets/{asset}/merges/{merge}/finalize",
         "method": "POST",
         "domain": "*",

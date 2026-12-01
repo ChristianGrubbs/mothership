@@ -6779,7 +6779,7 @@
     "operation": {
       "operationId": "admin.api.dam.assets.merges.preview",
       "summary": "Merge: preview",
-      "description": "Preview merging sources[] (1-50 asset ids, not the destination) into this asset without writing anything: the files each source links (proxies and thumbnails stay on the source), where each tag, property and field comes from (the destination's value wins; union_tags, default true, adds the sources' tags), who gains or loses sight of each source's files, its active share links and incoming relationships (an edge from an asset the caller cannot open is counted, not named). blocked names a refusal the merge would get: 409 nested, or 403 widening without sharing authority on that source. Every participant needs edit rights; a missing, hidden, trashed or merged one answers 404. See the DAM API details article for errors and lifecycle behavior.",
+      "description": "Preview merging sources[] (one or more distinct asset IDs, excluding the destination) into this asset without writing anything: the files each source links (proxies and thumbnails stay on the source), where each tag, property and field comes from (the destination's value wins; union_tags, default true, adds the sources' tags), who gains or loses sight of each source's files, its active share links and incoming relationships (an edge from an asset the caller cannot open is counted, not named). blocked names a refusal the merge would get: 409 nested, or 403 widening without sharing authority on that source. Every participant needs edit rights; a missing, hidden, trashed or merged one answers 404. See the DAM API details article for errors and lifecycle behavior.",
       "security": [
         {
           "integrationBearer": []
@@ -6809,7 +6809,7 @@
           "schema": {
             "type": "integer"
           },
-          "description": "Repeat once per source asset id (1-50, not the destination)."
+          "description": "Repeat once per source asset id (excluding the destination)."
         },
         {
           "name": "union_tags",
@@ -6823,7 +6823,7 @@
       ],
       "responses": {
         "200": {
-          "description": "Preview merging sources[] (1-50 asset ids, not the destination) into this asset without writing anything: the files each source links (proxies and thumbnails stay on the source), where each tag, property and field comes from (the destination's value wins; union_tags, default true, adds the sources' tags), who gains or loses sight of each source's files, its active share links and incoming relationships (an edge from an asset the caller cannot open is counted, not named). blocked names a refusal the merge would get: 409 nested, or 403 widening without sharing authority on that source. Every participant needs edit rights; a missing, hidden, trashed or merged one answers 404.",
+          "description": "Preview merging sources[] (one or more distinct asset IDs, excluding the destination) into this asset without writing anything: the files each source links (proxies and thumbnails stay on the source), where each tag, property and field comes from (the destination's value wins; union_tags, default true, adds the sources' tags), who gains or loses sight of each source's files, its active share links and incoming relationships (an edge from an asset the caller cannot open is counted, not named). blocked names a refusal the merge would get: 409 nested, or 403 widening without sharing authority on that source. Every participant needs edit rights; a missing, hidden, trashed or merged one answers 404.",
           "content": {
             "application/json": {
               "schema": {

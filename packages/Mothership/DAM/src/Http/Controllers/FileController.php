@@ -166,12 +166,17 @@ class FileController
     private function sourceExtension(?Asset $asset, FileObject $object): string
     {
         $extension = strtolower(trim((string) $asset?->extension));
+        $mime = strtolower(trim(explode(';', (string) ($object->mime_type ?: $asset?->mime_type))[0]));
+
+        // The uploader can sniff TIFF bytes even when the supplied name ends in GIF or AVIF.
+        // Those suffixes would otherwise make the derivative path and response claim that format.
+        if ($mime === 'image/tiff' && in_array($extension, ['gif', 'avif'], true)) {
+            return 'tif';
+        }
 
         if ($extension !== '') {
             return $extension;
         }
-
-        $mime = strtolower(trim(explode(';', (string) ($object->mime_type ?: $asset?->mime_type))[0]));
 
         return $mime !== '' && $mime !== 'application/octet-stream'
             ? (MimeTypes::getDefault()->getExtensions($mime)[0] ?? '')
