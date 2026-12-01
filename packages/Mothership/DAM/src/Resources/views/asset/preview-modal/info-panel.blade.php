@@ -13,7 +13,7 @@
             type="button"
             class="secondary-button min-h-11 shrink-0 text-xs"
             data-dam-copy-asset-info
-            v-on:click="copyAssetInfo"
+            v-on:click="copyAssetInfo()"
         >{{ trans('dam::app.admin.dam.asset.edit.preview-modal.copy-asset-info') }}</button>
         <button
             type="button"

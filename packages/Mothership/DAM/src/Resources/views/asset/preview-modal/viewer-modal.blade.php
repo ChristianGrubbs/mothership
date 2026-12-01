@@ -182,7 +182,7 @@
                 data-dam-tabletop-copy-asset-info
                 aria-label="{{ trans('dam::app.admin.dam.asset.edit.preview-modal.copy-asset-info') }}"
                 title="{{ trans('dam::app.admin.dam.asset.edit.preview-modal.copy-asset-info') }}"
-                v-on:click="copyAssetInfo"
+                v-on:click="copyAssetInfo()"
             >
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 4H6a2 2 0 0 0-2 2v10"/></svg>
             </button>
