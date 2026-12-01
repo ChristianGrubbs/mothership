@@ -206,7 +206,7 @@ final class StackFileThumbnail
             return ['kind' => $kind, 'path' => null, 'disk' => null, 'mime' => 'image/jpeg'];
         }
 
-        if ($hasSha && ($kind === null || $kind === self::KIND_IMAGE || $kind === self::KIND_PDF) && self::stored(DerivativeImages::poster($sha))) {
+        if ($hasSha && in_array($kind, [null, self::KIND_IMAGE, self::KIND_PDF, self::KIND_TIFF], true) && self::stored(DerivativeImages::poster($sha))) {
             return ['kind' => 'poster', 'path' => DerivativeImages::poster($sha), 'disk' => $disk, 'mime' => 'image/jpeg'];
         }
 

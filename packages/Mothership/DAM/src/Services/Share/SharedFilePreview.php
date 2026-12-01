@@ -108,11 +108,11 @@ final class SharedFilePreview
             }
 
             $path = match (true) {
-                $still === StackFileThumbnail::KIND_DNG                                                                => $this->dngPreviewService->ensureForObject(object: $object, thumbnail: true, budgetSeconds: 10),
-                $still === StackFileThumbnail::KIND_MODEL                                                              => ModelFileThumbnailService::path((string) $object->sha256, (int) $file->dam_asset_id),
-                $still === StackFileThumbnail::KIND_IMAGE                                                              => $this->libraryPicture((string) $object->sha256),
-                $still === StackFileThumbnail::KIND_PDF, AdobeFormats::isPdfRenderable($extension, $object->mime_type) => PdfPoster::ensure($object),
-                default                                                                                                => DerivativeImages::poster((string) $object->sha256),
+                $still === StackFileThumbnail::KIND_DNG                                                                 => $this->dngPreviewService->ensureForObject(object: $object, thumbnail: true, budgetSeconds: 10),
+                $still === StackFileThumbnail::KIND_MODEL                                                               => ModelFileThumbnailService::path((string) $object->sha256, (int) $file->dam_asset_id),
+                in_array($still, [StackFileThumbnail::KIND_IMAGE, StackFileThumbnail::KIND_TIFF], true)                 => $this->libraryPicture((string) $object->sha256),
+                $still === StackFileThumbnail::KIND_PDF, AdobeFormats::isPdfRenderable($extension, $object->mime_type)  => PdfPoster::ensure($object),
+                default                                                                                                 => DerivativeImages::poster((string) $object->sha256),
             };
 
             return $path !== null && Storage::disk(Directory::getAssetDisk())->exists($path) ? $this->storedFile($path) : null;
