@@ -26,6 +26,7 @@ use Mothership\DAM\Services\Organization\AssetOrientation;
 use Mothership\DAM\Services\PanoramaClassifier;
 use Mothership\DAM\Support\BidiControls;
 use Mothership\DAM\Support\FilenameStem;
+use Mothership\DAM\Support\StackFileThumbnail;
 use Mothership\HistoryControl\Contracts\HistoryAuditable;
 use Mothership\HistoryControl\Traits\HistoryTrait;
 use Mothership\User\Models\Admin;
@@ -761,10 +762,10 @@ class Asset extends Model implements AssetContract, HistoryAuditable
 
         $file = $this->playbackFile();
 
-        // A HEIC/HEIF original plays through its WebP copy only when nothing else was chosen: a playable proxy
+        // A HEIC/HEIF or TIFF original plays through its WebP copy only when nothing else was chosen: a playable proxy
         // (a stitched 360 image or video, say) keeps the precedence playbackFile() gives it.
         if ($file === null) {
-            return $this->heifPlaybackSource();
+            return $this->stillDerivativePlaybackSource();
         }
 
         // The original plays from its Library path (a logical key the preview route resolves through the
@@ -790,19 +791,17 @@ class Asset extends Model implements AssetContract, HistoryAuditable
     }
 
     /**
-     * A HEIC/HEIF original is not something a browser decodes, so it plays through the bounded WebP copy the preview
-     * route makes (like a DNG's JPEG), and only while the current original's blob is intact. The stored MIME type of
-     * the current original decides; playbackFile() and originalBrowserPlaybackType() still say the original itself is
-     * not browser-playable, so nothing treats the HEIC bytes as decodable.
+     * The bounded WebP copy for a HEIC/HEIF or TIFF original, while the current blob is intact.
      *
      * @return array{url: string, mime: string, kind: string, label: string, server_direct_candidate: bool, original_url: null, is_proxy: bool}|null
      */
-    private function heifPlaybackSource(): ?array
+    private function stillDerivativePlaybackSource(): ?array
     {
         $original = $this->playbackAttachments()->firstWhere('role', AssetFile::ROLE_ORIGINAL);
         $mime = strtolower(trim(explode(';', (string) ($original?->fileObject?->mime_type ?: $this->mime_type))[0]));
 
-        if (! in_array($mime, ['image/heic', 'image/heif'], true) || $original === null || ! $this->assetFileExists($original)) {
+        $kind = StackFileThumbnail::kind($mime, $this->file_name);
+        if (! in_array($kind, [StackFileThumbnail::KIND_HEIF, StackFileThumbnail::KIND_TIFF], true) || $original === null || ! $this->assetFileExists($original)) {
             return null;
         }
 
@@ -810,7 +809,7 @@ class Asset extends Model implements AssetContract, HistoryAuditable
             'url'                     => route('admin.dam.file.preview', ['path' => urlencode((string) $this->path), 'size' => 1920]),
             'mime'                    => 'image/webp',
             'kind'                    => 'image',
-            'label'                   => 'HEIC preview',
+            'label'                   => $kind === StackFileThumbnail::KIND_TIFF ? 'TIFF preview' : 'HEIC preview',
             'server_direct_candidate' => false,
             'original_url'            => null,
             'is_proxy'                => false,

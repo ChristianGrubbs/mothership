@@ -1184,7 +1184,15 @@
                     ...this.slugFields(),
                 };
 
-                this.$axios.post(`{{ route('admin.dam.shared-links.store') }}`, payload)
+                const creation = this.$axios.post(`{{ route('admin.dam.shared-links.store') }}`, payload);
+                const urlFrom = share => share?.share_url || share?.public_url;
+                const clipboard = this.preparePublicLinkCopy(creation.then(({ data }) => {
+                    const url = urlFrom(data?.share);
+                    if (! this.accessCurrent(generation) || ! url) return null;
+                    return url;
+                }, () => null));
+
+                creation
                     .then(({ data }) => {
                         if (! this.accessCurrent(generation)) return;
                         if (data?.share) {
@@ -1194,9 +1202,17 @@
                             this.resetAccessOptions(data.share);
                             this.publicConfirmed = false;
                             this.adjustDirectLinks(1);
-                            this.$emitter.emit('add-flash', {
-                                type: 'success',
-                                message: @js(trans('dam::app.admin.dam.share.modal.created')),
+                            clipboard.then(async copied => {
+                                const isCurrent = () => this.accessCurrent(generation);
+                                if (! isCurrent()) return;
+                                const didCopy = copied || await this.writeClipboardText(urlFrom(data.share), isCurrent);
+                                if (! isCurrent()) return;
+                                this.$emitter.emit('add-flash', {
+                                    type: 'success',
+                                    message: didCopy
+                                        ? @js(trans('dam::app.admin.dam.share.modal.copied'))
+                                        : @js(trans('dam::app.admin.dam.share.modal.created')),
+                                });
                             });
                         }
                     })
@@ -1389,34 +1405,58 @@
 
                 return this.slugChanged ? { slug: slug === '' ? null : slug } : {};
             },
-            copyLink(url) {
-                if (!url) return;
-                const success = () => this.$emitter.emit('add-flash', {
-                    type: 'success',
-                    message: @js(trans('dam::app.admin.dam.share.modal.copied')),
+            preparePublicLinkCopy(urlPromise) {
+                if (! navigator.clipboard?.write || ! window.ClipboardItem) return Promise.resolve(false);
+
+                // Safari requires clipboard access during the click. The item supplies its bytes once creation returns.
+                const text = urlPromise.then(url => {
+                    if (! url) throw new Error('No current public link');
+                    return new Blob([url], { type: 'text/plain' });
                 });
-                const failure = () => this.$emitter.emit('add-flash', {
-                    type: 'error',
-                    message: @js(trans('dam::app.admin.dam.share.modal.copy-failed')),
-                });
-                const fallback = () => {
-                    const tmp = document.createElement('textarea');
-                    tmp.value = url;
-                    tmp.style.position = 'fixed';
-                    tmp.style.opacity = '0';
-                    document.body.appendChild(tmp);
+                text.catch(() => {});
+
+                try {
+                    return navigator.clipboard.write([new ClipboardItem({ 'text/plain': text })]).then(() => true, () => false);
+                } catch (_) {
+                    return Promise.resolve(false);
+                }
+            },
+            async writeClipboardText(url, isCurrent = () => true) {
+                if (!url || !isCurrent()) return false;
+                try {
+                    if (navigator.clipboard?.writeText) {
+                        await navigator.clipboard.writeText(url);
+                        return true;
+                    }
+                } catch (_) {}
+
+                if (!isCurrent()) return false;
+                const previousFocus = document.activeElement;
+                const tmp = document.createElement('textarea');
+                tmp.value = url;
+                tmp.style.position = 'fixed';
+                tmp.style.opacity = '0';
+                document.body.appendChild(tmp);
+                try {
                     tmp.focus();
                     tmp.select();
-                    let copied = false;
-                    try { copied = document.execCommand('copy'); } catch (_) {}
-                    document.body.removeChild(tmp);
-                    copied ? success() : failure();
-                };
-                if (navigator.clipboard?.writeText) {
-                    navigator.clipboard.writeText(url).then(success).catch(fallback);
-                } else {
-                    fallback();
+                    return document.execCommand('copy');
+                } catch (_) {
+                    return false;
+                } finally {
+                    tmp.remove();
+                    previousFocus?.focus?.();
                 }
+            },
+            async copyLink(url) {
+                if (!url) return;
+                const copied = await this.writeClipboardText(url);
+                this.$emitter.emit('add-flash', {
+                    type: copied ? 'success' : 'error',
+                    message: copied
+                        ? @js(trans('dam::app.admin.dam.share.modal.copied'))
+                        : @js(trans('dam::app.admin.dam.share.modal.copy-failed')),
+                });
             },
             formatDate(value) {
                 if (!value) return '';

@@ -56,7 +56,7 @@ class SimilarImages
     /** Review groups per page; a group shows up to GROUP_MAX_MEMBERS thumbnails. */
     public const GROUPS_PER_PAGE = 12;
 
-    /** As StackSuggestions::MAX_MEMBERS and MergeGate::MAX_SOURCES: the most one group action touches. */
+    /** The most one similarity group action touches, as in StackSuggestions::MAX_MEMBERS. */
     public const GROUP_MAX_MEMBERS = 50;
 
     public const GROUP_KEY_PREFIX = 'grp:';

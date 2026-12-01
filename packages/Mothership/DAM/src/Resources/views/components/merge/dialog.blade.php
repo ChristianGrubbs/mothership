@@ -557,7 +557,11 @@
                     this.loading = true;
                     this.error = '';
                     try {
-                        const { data } = await this.$axios.get(this.url('preview'), { params: { sources: this.sourceIds, union_tags: this.unionTags ? 1 : 0, ...(this.review ? { review_key: this.review.group_key, review_members: this.review.members } : {}) } });
+                        const { data } = await this.$axios.post(this.url('preview'), {
+                            sources: this.sourceIds,
+                            union_tags: this.unionTags,
+                            ...(this.review ? { review_key: this.review.group_key, review_members: this.review.members } : {}),
+                        });
                         if (generation !== this.requestGeneration) return;
                         this.preview = data;
                         // The stack now leads, and the preview reloads for it: nothing to show for the refused one meanwhile.

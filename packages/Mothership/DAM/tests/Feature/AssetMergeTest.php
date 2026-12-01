@@ -389,6 +389,21 @@ it('links a source into the destination without moving it, and a split gives bac
     $this->get(route('dam.share.show', $f['share']->urlToken()))->assertOk();
 });
 
+it('reviews and creates a Library stack with more than fifty sources', function () {
+    $destination = mergeUpload($this, $this->folder, mergePng(8, [1, 1, 1], 'large-stack-cover.png'));
+    $ids = [];
+    for ($index = 0; $index < 51; $index++) {
+        $ids[] = mergeUpload($this, $this->folder, mergePng(8, [2, 3, $index], "member-{$index}.png"))->id;
+    }
+
+    $this->postJson(route('admin.dam.assets.merges.preview', $destination->id), ['sources' => $ids])
+        ->assertOk()
+        ->assertJsonCount(51, 'sources');
+    $this->postJson(route('admin.dam.assets.merges.store', $destination->id), ['sources' => $ids])
+        ->assertCreated()
+        ->assertJsonCount(51, 'merges');
+});
+
 it('previews the reconciliation, the access change, the links, the incoming edges and the comments before merging', function () {
     $f = mergeFixture($this);
 

@@ -54,11 +54,13 @@ final class StackFileThumbnail
      */
     public const KIND_HEIF = 'heif';
 
+    public const KIND_TIFF = 'tiff';
+
     /** A GLB, 3MF or STL: no server derivative, the picture is whatever a browser captured of it (ADR 0006). */
     public const KIND_MODEL = 'model';
 
     /**
-     * Any other still the thumbnail pipeline may be able to resize (TIFF, PSD): the card already tries the same
+     * Any other still the thumbnail pipeline may be able to resize (such as PSD): the card already tries the same
      * resize for them (FileController::thumbnail), so a stacked copy of the file gets the same picture. It is not offered
      * as a screen-sized preview, which keeps opening the original as before.
      */
@@ -92,6 +94,10 @@ final class StackFileThumbnail
             return self::KIND_HEIF;
         }
 
+        if ($mime === 'image/tiff' || (in_array($mime, ['', 'application/octet-stream', 'binary/octet-stream'], true) && in_array($extension, ['tif', 'tiff'], true))) {
+            return self::KIND_TIFF;
+        }
+
         if (AdobeFormats::rendersAsPdf($extension, $mime)) {
             return self::KIND_PDF;
         }
@@ -117,9 +123,9 @@ final class StackFileThumbnail
     public static function previewable(AssetFile $file, Asset $asset): bool
     {
         return match (self::kindOf($file, $asset)) {
-            self::KIND_DNG, self::KIND_HEIF => true,
-            self::KIND_RASTER               => self::mime($file->fileObject?->mime_type) !== 'image/gif',
-            default                         => false,
+            self::KIND_DNG, self::KIND_HEIF, self::KIND_TIFF => true,
+            self::KIND_RASTER                                => self::mime($file->fileObject?->mime_type) !== 'image/gif',
+            default                                          => false,
         };
     }
 
@@ -200,11 +206,11 @@ final class StackFileThumbnail
             return ['kind' => $kind, 'path' => null, 'disk' => null, 'mime' => 'image/jpeg'];
         }
 
-        if ($hasSha && ($kind === null || $kind === self::KIND_IMAGE || $kind === self::KIND_PDF) && self::stored(DerivativeImages::poster($sha))) {
+        if ($hasSha && in_array($kind, [null, self::KIND_IMAGE, self::KIND_PDF, self::KIND_TIFF], true) && self::stored(DerivativeImages::poster($sha))) {
             return ['kind' => 'poster', 'path' => DerivativeImages::poster($sha), 'disk' => $disk, 'mime' => 'image/jpeg'];
         }
 
-        if ($kind === self::KIND_HEIF) {
+        if (in_array($kind, [self::KIND_HEIF, self::KIND_TIFF], true)) {
             // Made on first request; the copy is served as it is once it exists.
             $made = $hasSha ? DerivativeImages::thumbnail($sha, 'webp') : null;
 
@@ -212,7 +218,7 @@ final class StackFileThumbnail
         }
 
         if ($kind === self::KIND_IMAGE) {
-            // Nothing here can decode these (TIFF, HEIC, PSD); only the copy the card already made is a picture.
+            // Only the copy the card already made is a picture.
             $made = $hasSha ? DerivativeImages::thumbnail($sha, 'webp') : null;
 
             return $made !== null && self::stored($made)

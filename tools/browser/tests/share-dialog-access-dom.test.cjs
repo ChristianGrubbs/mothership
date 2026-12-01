@@ -932,6 +932,30 @@ async function openForWrite(page, open, index, shares, write) {
     return button;
 }
 
+browserTest('creating a public link copies its public URL when the create response arrives', async () => {
+    const browser = await launch();
+
+    try {
+        const { page } = await mount(browser, { lists: false, defer: ['shares', 'link-write'], open: null });
+        await page.evaluate(() => {
+            window.ClipboardItem = class {
+                constructor(types) { this.types = types; }
+            };
+            Object.defineProperty(navigator, 'clipboard', {
+                configurable: true,
+                value: { write: async ([item]) => { window.copiedLink = await (await item.types['text/plain']).text(); } },
+            });
+        });
+        await (await openForWrite(page, { targetType: 'directory', targetId: 7 }, 0, [], linkWrites.create)).click();
+        const link = { ...folderLink, share_url: 'https://share.test/library/a-link' };
+        await page.evaluate((share) => window.__settle(1, { share }), link);
+        await page.waitForFunction((url) => window.copiedLink === url, link.share_url);
+        await page.close();
+    } finally {
+        await browser.close();
+    }
+});
+
 browserTest('a link write that answers after another dialog opens leaves that dialog alone', async () => {
     const browser = await launch();
 
@@ -982,7 +1006,7 @@ browserTest('a link write that answers after another dialog opens leaves that di
                 } else {
                     await page.evaluate(() => window.__fail(3, 'Failed to update share link.'));
                 }
-                await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 0)));
+                await page.waitForFunction((from) => window.__emitted.length > from, mark);
 
                 const expected = outcome === 'settled'
                     ? write.after(assetLink).map((link) => `${link.status} ${link.public_url}`)

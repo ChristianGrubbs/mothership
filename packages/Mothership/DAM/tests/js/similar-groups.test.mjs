@@ -149,8 +149,12 @@ function mountDialog() {
         ...dialog.methods,
         ...dialog.data.call({}),
         $axios: {
-            get: async (url, options) => { calls.push({ method: 'get', url, params: options.params }); return { data: { sources: [], blocked: null, metadata: { tags: [], properties: [], fields: [] } } }; },
-            post: async (url, body) => { calls.push({ method: 'post', url, body }); return { data: { message: 'ok' } }; },
+            post: async (url, body) => {
+                calls.push({ url, body });
+                return url.endsWith('.merges.preview')
+                    ? { data: { sources: [], blocked: null, metadata: { tags: [], properties: [], fields: [] } } }
+                    : { data: { message: 'ok' } };
+            },
             put: async () => ({ data: {} }),
         },
         $emitter: { emit() {} },
@@ -181,22 +185,22 @@ test('the Create stack review sends the reviewed group with the preview and the 
 
     instance.show(files, 'suggestions', 'near_group:grp:abc', { review: { group_key: 'grp:abc', members: [7, 8, 9] } });
     await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(plain(calls.find(call => call.method === 'get').params.review_members), [7, 8, 9]);
-    assert.equal(calls.find(call => call.method === 'get').params.review_key, 'grp:abc');
+    assert.deepEqual(plain(calls.find(call => call.url.endsWith('.merges.preview')).body.review_members), [7, 8, 9]);
+    assert.equal(calls.find(call => call.url.endsWith('.merges.preview')).body.review_key, 'grp:abc');
 
     instance.preview = { blocked: null, sources: [] };
     instance.loading = false;
     await instance.confirm();
-    assert.deepEqual(plain(calls.find(call => call.method === 'post').body.review), { group_key: 'grp:abc', members: [7, 8, 9] });
+    assert.deepEqual(plain(calls.find(call => call.url.endsWith('.merges.store')).body.review), { group_key: 'grp:abc', members: [7, 8, 9] });
 
     const other = mountDialog();
     other.instance.show(files, 'library', null, {});
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal('review_key' in other.calls.find(call => call.method === 'get').params, false);
+    assert.equal('review_key' in other.calls.find(call => call.url.endsWith('.merges.preview')).body, false);
     other.instance.preview = { blocked: null, sources: [] };
     other.instance.loading = false;
     await other.instance.confirm();
-    assert.equal('review' in other.calls.find(call => call.method === 'post').body, false);
+    assert.equal('review' in other.calls.find(call => call.url.endsWith('.merges.store')).body, false);
 });
 
 // A group's files are told apart by the part their names do not share; the shared head and tail may shorten.

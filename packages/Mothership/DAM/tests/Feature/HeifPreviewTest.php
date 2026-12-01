@@ -118,6 +118,34 @@ it('serves a standalone HEIC as a WebP thumbnail and preview made by libvips, le
     'preview1920'  => ['preview', 1920],
 ]);
 
+it('serves a TIFF thumbnail and screen preview, including when selected inside a stack', function () {
+    $scratch = Storage::disk(Directory::getAssetDisk())->path('photo.tiff');
+    Process::run(['vips', 'black', $scratch, '384', '240', '--bands', '3'])->throw();
+    $bytes = file_get_contents($scratch);
+    unlink($scratch);
+    [$asset, $object] = heifTypedAsset('assets/Root/photo.tiff', $bytes, 'image/tiff');
+
+    expect($asset->fresh()->playbackSource())->toMatchArray(['kind' => 'image', 'mime' => 'image/webp']);
+    request()->merge(['path' => 'assets/Root/photo.tiff', 'size' => '1920']);
+    foreach (['thumbnail' => 300, 'preview' => 384] as $action => $width) {
+        $response = (new FileController)->{$action}();
+        expect($response->headers->get('Content-Type'))->toBe('image/webp')
+            ->and(getimagesize($response->getFile()->getPathname())[0])->toBe($width);
+    }
+
+    $base = '/'.config('app.admin_url').'/dam/assets/'.$asset->id;
+    $member = $this->postJson($base.'/files', [
+        'file' => UploadedFile::fake()->createWithContent('detail.tif', $bytes),
+        'role' => 'sidecar',
+    ])->assertCreated()->json();
+    $files = collect($this->getJson(route('admin.dam.assets.files.index', $asset->id))->assertOk()->json('files'))->keyBy('id');
+    expect($files[$member['id']]['preview_url'])->not->toBeNull()
+        ->and($files[$member['id']]['thumbnail_url'])->not->toBeNull();
+    $this->get($files[$member['id']]['preview_url'])->assertOk()->assertHeader('Content-Type', 'image/webp');
+    expect(Storage::disk(Directory::getAssetDisk())->get('assets/Root/photo.tiff'))->toBe($bytes)
+        ->and($object->sha256)->toBe(hash('sha256', $bytes));
+});
+
 it('bounds the HEIC derivative to the requested size', function () {
     $disk = Directory::getAssetDisk();
     $local = sys_get_temp_dir().'/heif-bound-'.bin2hex(random_bytes(4)).'.heic';

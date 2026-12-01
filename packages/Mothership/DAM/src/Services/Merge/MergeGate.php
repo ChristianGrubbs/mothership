@@ -33,9 +33,6 @@ use Mothership\User\Models\Admin;
  */
 class MergeGate
 {
-    /** How many sources one merge takes. */
-    public const MAX_SOURCES = 50;
-
     /** The Library key every merge action needs. */
     public const LIBRARY_PERMISSION = 'dam.asset.edit';
 
@@ -71,19 +68,19 @@ class MergeGate
     }
 
     /**
-     * The `sources[]` of a merge or preview request: 1..MAX_SOURCES distinct ids, none the destination.
+     * The `sources[]` of a merge or preview request: one or more distinct ids, none the destination.
      *
      * @return list<int>
      */
     public static function sourceIds(mixed $input, int $destinationId): array
     {
         $ids = is_array($input) ? $input : [];
-        $valid = $ids !== [] && count($ids) <= self::MAX_SOURCES
+        $valid = $ids !== []
             && array_filter($ids, fn ($id) => ! is_numeric($id) || (int) $id < 1) === [];
         $ids = array_map('intval', $ids);
 
         if (! $valid || count(array_unique($ids)) !== count($ids) || in_array($destinationId, $ids, true)) {
-            throw ValidationException::withMessages(['sources' => [trans('dam::app.admin.dam.asset.merge.bad-sources', ['max' => self::MAX_SOURCES])]]);
+            throw ValidationException::withMessages(['sources' => [trans('dam::app.admin.dam.asset.merge.bad-sources')]]);
         }
 
         return array_values($ids);
