@@ -181,12 +181,12 @@ final class StackFileName
         }
 
         try {
-            $head = fread($stream, self::DNG_HEADER_BYTES);
+            $head = stream_get_contents($stream, self::DNG_HEADER_BYTES);
         } finally {
             fclose($stream);
         }
 
-        if ($head === false) {
+        if ($head === false || strlen($head) < min((int) $object->size, self::DNG_HEADER_BYTES)) {
             return false;
         }
 

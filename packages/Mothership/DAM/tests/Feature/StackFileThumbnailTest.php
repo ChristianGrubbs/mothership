@@ -10,6 +10,7 @@ use Mothership\DAM\Models\AssetFile;
 use Mothership\DAM\Models\Directory;
 use Mothership\DAM\Models\FileObject;
 use Mothership\DAM\Models\Rendition;
+use Mothership\DAM\Services\ContentStore;
 use Mothership\DAM\Services\DirectoryPermissionService;
 use Mothership\DAM\Support\DerivativeImages;
 use Mothership\DAM\Support\StackFileName;
@@ -463,6 +464,20 @@ it('remembers whether a TIFF is a DNG only after reading it, so a failed read is
     // The blob is not in the store yet: the read fails, and the answer is not remembered.
     expect(StackFileName::isDng($object))->toBeFalse();
     Storage::disk(Directory::getAssetDisk())->put($object->path, $head);
+    expect(StackFileName::isDng($object))->toBeTrue();
+});
+
+it('identifies a stored DNG when the stream returns its header in short reads', function () use ($tiffHead, $dngVersion) {
+    $head = $tiffHead([0x0100, $dngVersion]);
+    // Push the IFD past the first 32-byte read without a live object-store dependency.
+    $bytes = substr($head, 0, 4).pack('V', 88).str_repeat("\0", 80).substr($head, 8);
+    $object = new FileObject(['sha256' => hash('sha256', $bytes), 'size' => strlen($bytes), 'mime_type' => 'image/tiff']);
+    [$reader, $writer] = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, 0);
+    stream_set_chunk_size($reader, 32);
+    fwrite($writer, $bytes);
+    fclose($writer);
+    $this->mock(ContentStore::class)->shouldReceive('open')->once()->with($object)->andReturn($reader);
+
     expect(StackFileName::isDng($object))->toBeTrue();
 });
 
