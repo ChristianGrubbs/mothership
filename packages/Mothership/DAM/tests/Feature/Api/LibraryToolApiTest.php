@@ -369,6 +369,8 @@ function restTiff(?string $dngVersionEntry = null, int $ifdOffset = 8): string
     return $bytes.$dngVersionEntry.pack('V', 0)."\x7f";
 }
 
+$dngVersion = pack('vvV', 50706, 1, 4)."\x01\x06\x00\x00";
+
 it('checks DNG bytes in library saves into a stack', function (bool $chunked, string $bytes, string $mime, int $expectedStatus) {
     $stack = hubAsset($this->folder);
     $members = fn (): int => DB::table('dam_asset_files')->where('dam_asset_id', $stack->id)->where('role', 'alternate')->count();
@@ -390,6 +392,10 @@ it('checks DNG bytes in library saves into a stack', function (bool $chunked, st
     $saved->assertStatus($expectedStatus);
     if ($expectedStatus === 200) {
         $saved->assertJsonPath('result.asset_id', (int) $stack->id)->assertJsonPath('result.sha256', $sha256);
+        $listed = ($this->send)('admin.api.dam.library_tools.list_stack', ['asset_id' => (int) $stack->id, 'extension' => 'dng'])
+            ->assertOk()->json('result.files');
+        expect($listed)->toHaveCount(1)
+            ->and($listed[0])->toMatchArray(['file_id' => $saved->json('result.file_id'), 'extension' => 'dng', 'sha256' => $sha256]);
         expect($members())->toBe(1);
     } else {
         $message = $chunked ? 'The upload failed (content_mismatch:' : 'The bytes of capture.dng are not a .dng file';
@@ -397,12 +403,13 @@ it('checks DNG bytes in library saves into a stack', function (bool $chunked, st
         expect($members())->toBe(0);
     }
 })->with(['single request' => false, 'in parts' => true])->with([
-    'DNG reported as TIFF'  => [restTiff(pack('vvV', 50706, 1, 4)."\x01\x06\x00\x00"), 'image/tiff', 200],
-    'DNG with a later IFD'  => [restTiff(dngVersionEntry: pack('vvV', 50706, 1, 4)."\x01\x06\x00\x00", ifdOffset: 65536), 'image/tiff', 200],
-    'plain TIFF'            => [restTiff(), 'image/tiff', 422],
-    'malformed DNGVersion'  => [restTiff(pack('vvVV', 50706, 3, 1, 1)), 'image/tiff', 422],
-    'truncated IFD'         => [substr(restTiff(pack('vvV', 50706, 1, 4)."\x01\x06\x00\x00"), 0, -5), 'image/tiff', 422],
-    'plain text'            => ['This file is not an image.', 'text/plain', 422],
+    'DNG reported as TIFF'         => [restTiff(dngVersionEntry: $dngVersion), 'image/tiff', 200],
+    'IFD inside the header limit'  => [restTiff(dngVersionEntry: $dngVersion, ifdOffset: 65400), 'image/tiff', 200],
+    'IFD outside the header limit' => [restTiff(dngVersionEntry: $dngVersion, ifdOffset: 65536), 'image/tiff', 422],
+    'plain TIFF'                   => [restTiff(), 'image/tiff', 422],
+    'malformed DNGVersion'         => [restTiff(pack('vvVV', 50706, 3, 1, 1)), 'image/tiff', 422],
+    'truncated IFD'                => [substr(restTiff(dngVersionEntry: $dngVersion), 0, -5), 'image/tiff', 422],
+    'plain text'                   => ['This file is not an image.', 'text/plain', 422],
 ]);
 
 it('saves a large file into a stack through library_save in parts, resends a part safely, then replays the request_id', function () {
