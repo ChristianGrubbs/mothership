@@ -356,6 +356,55 @@ function restMp4(bool $moov = true): string
     return $box('ftyp', 'isom'.pack('N', 512).'isomiso2mp41').$box('mdat', str_repeat("\x01", 200)).($moov ? $box('moov', str_repeat("\x00", 40)) : '');
 }
 
+/** A one-pixel TIFF with an optional DNGVersion entry. libmagic reports both variants as TIFF. */
+function restTiff(?string $dngVersionEntry = null, int $ifdOffset = 8): string
+{
+    $entryCount = $dngVersionEntry === null ? 9 : 10;
+    $pixelOffset = $ifdOffset + 2 + $entryCount * 12 + 4;
+    $bytes = 'II'.pack('vV', 42, $ifdOffset).str_repeat("\0", $ifdOffset - 8).pack('v', $entryCount);
+    foreach ([256 => 1, 257 => 1, 258 => 8, 259 => 1, 262 => 1, 273 => $pixelOffset, 277 => 1, 278 => 1, 279 => 1] as $tag => $value) {
+        $bytes .= pack('vvVV', $tag, $tag === 273 ? 4 : 3, 1, $value);
+    }
+
+    return $bytes.$dngVersionEntry.pack('V', 0)."\x7f";
+}
+
+it('checks DNG bytes in library saves into a stack', function (bool $chunked, string $bytes, string $mime, int $expectedStatus) {
+    $stack = hubAsset($this->folder);
+    $members = fn (): int => DB::table('dam_asset_files')->where('dam_asset_id', $stack->id)->where('role', 'alternate')->count();
+    $path = $this->scratch.'/in/capture.dng';
+    file_put_contents($path, $bytes);
+    expect((new finfo(FILEINFO_MIME_TYPE))->file($path))->toBe($mime);
+    $sha256 = hash('sha256', $bytes);
+    $arguments = ['local_path' => $path, 'stack_asset_id' => (int) $stack->id, 'producer' => ['tool' => 'lightcraft'], 'request_id' => (string) Str::uuid()];
+    if ($chunked) {
+        config(['dam.explorer.upload.chunk_bytes' => max(64, intdiv(strlen($bytes), 2))]);
+        $metadata = ['size' => strlen($bytes), 'sha256' => $sha256, 'last_modified' => 0];
+        $pending = chunkedSave($this->headers, $arguments, 'capture.dng', $metadata)->assertStatus(202)->json('upload');
+        sendSaveParts($pending, $bytes, $this->headers);
+        $saved = chunkedSave($this->headers, $arguments, 'capture.dng', $metadata);
+    } else {
+        $saved = ($this->send)('admin.api.dam.library_tools.save', $arguments, $path);
+    }
+
+    $saved->assertStatus($expectedStatus);
+    if ($expectedStatus === 200) {
+        $saved->assertJsonPath('result.asset_id', (int) $stack->id)->assertJsonPath('result.sha256', $sha256);
+        expect($members())->toBe(1);
+    } else {
+        $message = $chunked ? 'The upload failed (content_mismatch:' : 'The bytes of capture.dng are not a .dng file';
+        $saved->assertJsonPath('error', fn (string $error): bool => str_starts_with($error, $message));
+        expect($members())->toBe(0);
+    }
+})->with(['single request' => false, 'in parts' => true])->with([
+    'DNG reported as TIFF'  => [restTiff(pack('vvV', 50706, 1, 4)."\x01\x06\x00\x00"), 'image/tiff', 200],
+    'DNG with a later IFD'  => [restTiff(dngVersionEntry: pack('vvV', 50706, 1, 4)."\x01\x06\x00\x00", ifdOffset: 65536), 'image/tiff', 200],
+    'plain TIFF'            => [restTiff(), 'image/tiff', 422],
+    'malformed DNGVersion'  => [restTiff(pack('vvVV', 50706, 3, 1, 1)), 'image/tiff', 422],
+    'truncated IFD'         => [substr(restTiff(pack('vvV', 50706, 1, 4)."\x01\x06\x00\x00"), 0, -5), 'image/tiff', 422],
+    'plain text'            => ['This file is not an image.', 'text/plain', 422],
+]);
+
 it('saves a large file into a stack through library_save in parts, resends a part safely, then replays the request_id', function () {
     config(['dam.explorer.upload.chunk_bytes' => 64]);
     $stack = hubAsset($this->folder);

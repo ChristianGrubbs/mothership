@@ -436,6 +436,12 @@ final class CreativeHubSaver
     {
         $detected = strtolower($detectedMime);
         $extension = strtolower($extension);
+        // libmagic normally calls camera DNGs TIFFs. Both MIME results need a DNGVersion entry in the bytes.
+        if ($extension === 'dng') {
+            return $path !== null && in_array($detected, ['image/tiff', 'image/x-adobe-dng'], true)
+                && StackFileName::localFileIsDng(path: $path);
+        }
+
         // Types finfo cannot name (DXF is text or a bare header, OOXML and the apps' own projects are plain zips)
         // are decided by their own signature, strictly: the MIME alone would either refuse them or wave anything in.
         if ($path !== null && (self::SIGNATURE_TYPES[$extension] ?? null) !== null) {

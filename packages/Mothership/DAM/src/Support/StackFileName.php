@@ -80,6 +80,8 @@ final class StackFileName
     /** A first IFD with more entries than this is not a camera header; the scan stays bounded. */
     private const MAX_IFD_ENTRIES = 1000;
 
+    private const MAX_IFD_BYTES = 2 + self::MAX_IFD_ENTRIES * 12 + 4;
+
     /** The name a file downloads, zips and lists under. */
     public static function fileName(AssetFile $file, Asset $asset): string
     {
@@ -163,7 +165,7 @@ final class StackFileName
             return false;
         }
 
-        $key = 'dam-dng-sniff-v3-'.$object->sha256;
+        $key = 'dam-dng-sniff-v4-'.$object->sha256;
         $known = Cache::get($key);
 
         if (is_bool($known)) {
@@ -194,54 +196,92 @@ final class StackFileName
         return $isDng;
     }
 
+    /** Seek to the first IFD of a staged upload without reading the image data before it. */
+    public static function localFileIsDng(string $path): bool
+    {
+        $stream = @fopen($path, 'rb');
+        if ($stream === false) {
+            return false;
+        }
+
+        try {
+            $head = fread($stream, 8);
+            if ($head === false) {
+                return false;
+            }
+
+            $offset = self::tiffFirstIfdOffset($head);
+            if ($offset === null || fseek($stream, $offset) !== 0) {
+                return false;
+            }
+
+            $ifd = fread($stream, self::MAX_IFD_BYTES);
+
+            return $ifd !== false && self::tiffIfdIsDng(ifd: $ifd, littleEndian: $head[0] === 'I');
+        } finally {
+            fclose($stream);
+        }
+    }
+
     /**
-     * Whether the first bytes of a TIFF hold a first IFD with a well-formed DNGVersion entry: the IFD inside the
-     * bytes read, every entry up to it complete, and the tag stored as the specification has it (4 BYTEs, major
-     * version 1). A stray 0xC612 in a truncated or malformed header is not a DNG.
+     * Whether the first bytes of a TIFF hold a complete first IFD with a DNGVersion entry stored as the
+     * specification has it (4 BYTEs, major version 1).
      */
     public static function tiffHeadIsDng(string $head): bool
     {
-        $length = strlen($head);
+        $offset = self::tiffFirstIfdOffset($head);
+
+        return $offset !== null && $offset < strlen($head)
+            && self::tiffIfdIsDng(ifd: substr($head, $offset, self::MAX_IFD_BYTES), littleEndian: $head[0] === 'I');
+    }
+
+    private static function tiffFirstIfdOffset(string $head): ?int
+    {
         $order = substr($head, 0, 2);
 
-        if (($order !== 'II' && $order !== 'MM') || $length < 8) {
-            return false;
+        if (($order !== 'II' && $order !== 'MM') || strlen($head) < 8) {
+            return null;
         }
 
         $short = $order === 'II' ? 'v' : 'n';
         $long = $order === 'II' ? 'V' : 'N';
 
         if (unpack($short, substr($head, 2, 2))[1] !== 42) {
-            return false;
+            return null;
         }
 
         $offset = unpack($long, substr($head, 4, 4))[1];
 
-        if ($offset < 8 || $offset + 2 > $length) {
+        return $offset >= 8 ? $offset : null;
+    }
+
+    private static function tiffIfdIsDng(string $ifd, bool $littleEndian): bool
+    {
+        $length = strlen($ifd);
+        if ($length < 2) {
             return false;
         }
 
-        $count = unpack($short, substr($head, $offset, 2))[1];
+        $short = $littleEndian ? 'v' : 'n';
+        $long = $littleEndian ? 'V' : 'N';
+        $count = unpack($short, substr($ifd, 0, 2))[1];
 
-        if ($count === 0 || $count > self::MAX_IFD_ENTRIES) {
+        // The IFD consists of a two-byte entry count, 12 bytes per entry and a four-byte next-IFD offset.
+        if ($count === 0 || $count > self::MAX_IFD_ENTRIES || 2 + $count * 12 + 4 > $length) {
             return false;
         }
 
         for ($index = 0; $index < $count; $index++) {
-            $entry = $offset + 2 + $index * 12;
+            $entry = 2 + $index * 12;
 
             // An entry is 12 bytes: tag, type, count, then the value (inline when it fits in 4 bytes).
-            if ($entry + 12 > $length) {
-                return false;
-            }
-
-            if (unpack($short, substr($head, $entry, 2))[1] !== self::DNG_VERSION_TAG) {
+            if (unpack($short, substr($ifd, $entry, 2))[1] !== self::DNG_VERSION_TAG) {
                 continue;
             }
 
-            return unpack($short, substr($head, $entry + 2, 2))[1] === self::TIFF_TYPE_BYTE
-                && unpack($long, substr($head, $entry + 4, 4))[1] === 4
-                && ord($head[$entry + 8]) === 1;
+            return unpack($short, substr($ifd, $entry + 2, 2))[1] === self::TIFF_TYPE_BYTE
+                && unpack($long, substr($ifd, $entry + 4, 4))[1] === 4
+                && ord($ifd[$entry + 8]) === 1;
         }
 
         return false;
