@@ -80,6 +80,8 @@ final class StackFileName
     /** A first IFD with more entries than this is not a camera header; the scan stays bounded. */
     private const MAX_IFD_ENTRIES = 1000;
 
+    private const DNG_HEADER_BYTES = 65536;
+
     /** The name a file downloads, zips and lists under. */
     public static function fileName(AssetFile $file, Asset $asset): string
     {
@@ -163,7 +165,7 @@ final class StackFileName
             return false;
         }
 
-        $key = 'dam-dng-sniff-v3-'.$object->sha256;
+        $key = 'dam-dng-sniff-v4-'.$object->sha256;
         $known = Cache::get($key);
 
         if (is_bool($known)) {
@@ -179,12 +181,12 @@ final class StackFileName
         }
 
         try {
-            $head = fread($stream, 65536);
+            $head = stream_get_contents($stream, self::DNG_HEADER_BYTES);
         } finally {
             fclose($stream);
         }
 
-        if ($head === false) {
+        if ($head === false || strlen($head) < min((int) $object->size, self::DNG_HEADER_BYTES)) {
             return false;
         }
 
@@ -194,10 +196,17 @@ final class StackFileName
         return $isDng;
     }
 
+    /** Use the same bounded header check for a staged upload and a stored TIFF. */
+    public static function localFileIsDng(string $path): bool
+    {
+        $head = @file_get_contents($path, false, null, 0, self::DNG_HEADER_BYTES);
+
+        return $head !== false && self::tiffHeadIsDng($head);
+    }
+
     /**
-     * Whether the first bytes of a TIFF hold a first IFD with a well-formed DNGVersion entry: the IFD inside the
-     * bytes read, every entry up to it complete, and the tag stored as the specification has it (4 BYTEs, major
-     * version 1). A stray 0xC612 in a truncated or malformed header is not a DNG.
+     * Whether the first bytes of a TIFF hold a complete first IFD with a DNGVersion entry stored as the
+     * specification has it (4 BYTEs, major version 1).
      */
     public static function tiffHeadIsDng(string $head): bool
     {
@@ -223,7 +232,8 @@ final class StackFileName
 
         $count = unpack($short, substr($head, $offset, 2))[1];
 
-        if ($count === 0 || $count > self::MAX_IFD_ENTRIES) {
+        // The IFD consists of a two-byte entry count, 12 bytes per entry and a four-byte next-IFD offset.
+        if ($count === 0 || $count > self::MAX_IFD_ENTRIES || $offset + 2 + $count * 12 + 4 > $length) {
             return false;
         }
 
@@ -231,10 +241,6 @@ final class StackFileName
             $entry = $offset + 2 + $index * 12;
 
             // An entry is 12 bytes: tag, type, count, then the value (inline when it fits in 4 bytes).
-            if ($entry + 12 > $length) {
-                return false;
-            }
-
             if (unpack($short, substr($head, $entry, 2))[1] !== self::DNG_VERSION_TAG) {
                 continue;
             }

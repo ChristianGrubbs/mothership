@@ -1103,7 +1103,7 @@ class ChunkUploadService
         $extension = (string) $upload->extension;
         $detected = (string) (MimeTypes::getDefault()->guessMimeType($localPath) ?? 'application/octet-stream');
 
-        if (! CreativeHubSaver::contentMatches(detectedMime: $detected, extension: $extension, path: $localPath)) {
+        if (! CreativeHubSaver::libraryContentMatches(detectedMime: $detected, extension: $extension, path: $localPath)) {
             throw new ChunkUploadError(422, 'content_mismatch', false, 'The assembled bytes are not a .'.$extension.' file.',
                 UploadRefusal::make(code: 'content_mismatch', key: 'dam::app.admin.creative-hub.errors.parts-wrong-type', params: ['name' => (string) $upload->original_name, 'ext' => $extension, 'mime' => $detected]));
         }

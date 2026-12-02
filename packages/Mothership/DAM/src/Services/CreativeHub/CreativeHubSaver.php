@@ -426,6 +426,18 @@ final class CreativeHubSaver
         return $moov ? null : 'it has no moov box, the index a finished render writes last.';
     }
 
+    /** The content gate shared by one-request and chunked Library saves. */
+    public static function libraryContentMatches(string $detectedMime, string $extension, string $path): bool
+    {
+        if (strtolower($extension) === 'dng') {
+            // libmagic normally calls camera DNGs TIFFs. Both MIME results need to carry DNGVersion.
+            return in_array(strtolower($detectedMime), ['image/tiff', 'image/x-adobe-dng'], true)
+                && StackFileName::localFileIsDng(path: $path);
+        }
+
+        return self::contentMatches(detectedMime: $detectedMime, extension: $extension, path: $path);
+    }
+
     /**
      * Whether bytes whose finfo MIME (as UploadedFile::getMimeType reads it) is $detectedMime are a $extension file.
      * A replace keeps the original's name and type, so a PSD named `x.png` must not become a "PNG" version. It takes

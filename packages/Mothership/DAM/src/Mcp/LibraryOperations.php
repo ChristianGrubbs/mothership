@@ -1069,7 +1069,7 @@ class LibraryOperations
             }
             $sha256 = (string) hash_file('sha256', $staged);
             $file = new UploadedFile(path: $staged, originalName: $name, test: true);
-            if (! CreativeHubSaver::contentMatches(detectedMime: (string) $file->getMimeType(), extension: $extension, path: $staged)) {
+            if (! CreativeHubSaver::libraryContentMatches(detectedMime: (string) $file->getMimeType(), extension: $extension, path: $staged)) {
                 throw new LibraryFailure('The bytes of '.$name.' are not a .'.$extension.' file (they read as '.$file->getMimeType().'), so nothing was saved. Save it under the extension of what it is.');
             }
             $unplayable = self::unplayable(extension: $extension, path: $staged, length: $size);
