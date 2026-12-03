@@ -766,11 +766,14 @@ it('closes a creator-access folder link when its creator loses the folder, and k
     s5bGet(route('dam.share.thumbnail', ['token' => $share->urlToken(), 'assetId' => $asset->id]))->assertNotFound();
     s5bGet(route('dam.share.list_assets', $share->urlToken()))->assertNotFound();
 
-    // An asset link to a draft still answers the draft's 404, whatever its creator can see (decided status rules).
+    // A direct link can show a draft only while its creator retains access when that option is enabled.
     [$draftLink, $draftMember, $draft, $draftFolder] = s5bMemberLink(requiresCreatorAccess: true);
+    $draft->update(['availability' => Asset::AVAILABILITY_DRAFT]);
+    s5bGet(route('dam.share.show', $draftLink->urlToken()))->assertStatus(410)->assertSeeText(trans('dam::app.share.public.revoked-title'));
+    $draft->forceFill(['created_by' => $draftMember->id])->save();
+    s5bGet(route('dam.share.show', $draftLink->urlToken()))->assertOk();
     s5bRevokeFolder($draftMember, $draftFolder);
-    $draft->forceFill(['availability' => Asset::AVAILABILITY_DRAFT])->save();
-    s5bGet(route('dam.share.show', $draftLink->urlToken()))->assertNotFound();
+    s5bGet(route('dam.share.show', $draftLink->urlToken()))->assertStatus(410)->assertSeeText(trans('dam::app.share.public.revoked-title'));
     DB::table('dam_assets')->where('id', $draft->id)->update(['availability' => Asset::AVAILABILITY_AVAILABLE, 'deleted_at' => now()]);
     s5bGet(route('dam.share.show', $draftLink->urlToken()))->assertStatus(410)->assertSeeText(trans('dam::app.share.public.expired-title'));
 });

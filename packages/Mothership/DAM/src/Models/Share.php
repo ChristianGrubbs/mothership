@@ -73,6 +73,7 @@ class Share extends Model implements HistoryContract, ShareContract
     ];
 
     protected $casts = [
+        'target_id'               => 'integer',
         'expires_at'              => 'datetime',
         'revoked_at'              => 'datetime',
         'last_accessed_at'        => 'datetime',

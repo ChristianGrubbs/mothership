@@ -312,9 +312,8 @@ it('keeps a single-file page without a file list', function () {
 
 /*
  * Codex review of the S4 + #144 + main merge (a1ff2db1, m1): the alternate routes answer an asset's lifecycle exactly
- * as the default download does (P2 S3/S4). An asset link answers 404 for a draft or pending asset, 410 for one archived,
- * outside its window or in the trash; a folder link leaves such an asset out (404). Nothing is counted, and the
- * alternate is back once the asset is.
+ * as the default download does (P2 S3/S4). A draft opens through its own asset link. An asset link answers 404 for a
+ * pending asset, 410 for one archived, outside its window or in the trash. A folder link omits unavailable assets.
  */
 it('answers an alternate by the asset\'s lifecycle on asset and folder links, counts nothing, and serves it again once restored', function () {
     $svg = attachSharedFile($this, 'logo.svg', 'SVG-BYTES');
@@ -323,7 +322,6 @@ it('answers an alternate by the asset\'s lifecycle on asset and folder links, co
     $viaAsset = fn () => $this->get(route('dam.share.file_download', ['token' => $assetLink->urlToken(), 'attachment' => $svg['attachment_id']]));
     $viaFolder = fn () => $this->get(route('dam.share.asset_file_download', ['token' => $folderLink->urlToken(), 'assetId' => $this->asset->id, 'attachment' => $svg['attachment_id']]));
     $states = [
-        'draft'     => [['availability' => Asset::AVAILABILITY_DRAFT], 404],
         'pending'   => [['availability' => Asset::AVAILABILITY_PENDING_REVIEW], 404],
         'archived'  => [['availability' => Asset::AVAILABILITY_ARCHIVED], 410],
         'not yet'   => [['available_from' => now()->addDay()], 410],
@@ -346,6 +344,11 @@ it('answers an alternate by the asset\'s lifecycle on asset and folder links, co
         ->and($folderLink->fresh()->download_count)->toBe(0);
 
     $this->asset->restore();
+    $this->asset->update(['availability' => Asset::AVAILABILITY_DRAFT]);
+    expect(downloadedBytes($viaAsset()->assertOk()))->toBe('SVG-BYTES');
+    $viaFolder()->assertNotFound();
+
+    $this->asset->update($available);
     expect(downloadedBytes($viaAsset()->assertOk()))->toBe('SVG-BYTES')
         ->and(downloadedBytes($viaFolder()->assertOk()))->toBe('SVG-BYTES');
 });

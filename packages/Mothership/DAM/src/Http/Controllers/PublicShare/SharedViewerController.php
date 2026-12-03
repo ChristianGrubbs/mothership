@@ -78,7 +78,7 @@ class SharedViewerController extends Controller
                 return $this->renderNotFound();
             }
 
-            if ($status = $this->unavailableStatus($asset)) {
+            if ($status = $this->unavailableStatus(share: $share, asset: $asset)) {
                 return $status === 410 ? $this->renderGone(share: $share, asset: $asset) : $this->renderNotFound();
             }
 
@@ -188,7 +188,7 @@ class SharedViewerController extends Controller
             return $this->renderNotFound();
         }
 
-        if ($status = $this->unavailableStatus($asset)) {
+        if ($status = $this->unavailableStatus(share: $share, asset: $asset)) {
             return $status === 410 ? $this->renderGone(share: $share, asset: $asset) : $this->renderNotFound();
         }
 
@@ -213,7 +213,7 @@ class SharedViewerController extends Controller
         if ($share->share_type === Share::TYPE_ASSET) {
             $asset = $this->linkedAsset($share);
 
-            if ($asset && ($status = $this->unavailableStatus($asset))) {
+            if ($asset && ($status = $this->unavailableStatus(share: $share, asset: $asset))) {
                 abort($status);
             }
 
@@ -265,7 +265,7 @@ class SharedViewerController extends Controller
             $asset = $this->linkedAsset($share);
             abort_unless($asset && (int) $asset->id === (int) $assetId, 404);
 
-            if ($status = $this->unavailableStatus($asset)) {
+            if ($status = $this->unavailableStatus(share: $share, asset: $asset)) {
                 abort($status);
             }
         } else {
@@ -361,7 +361,7 @@ class SharedViewerController extends Controller
             return abort(404);
         }
 
-        if ($status = $this->unavailableStatus($asset)) {
+        if ($status = $this->unavailableStatus(share: $share, asset: $asset)) {
             return abort($status);
         }
 
@@ -757,10 +757,10 @@ class SharedViewerController extends Controller
 
     /**
      * P2 S3 for an asset link: null when the asset is out for use; 410 (the expired-link page) when it is archived
-     * or outside its window, as an expired link is, or in the trash (P2 S4); 404 for a draft or one pending review,
-     * which was never out. A link is the same for everyone, so no viewer sees past this, a signed-in owner included.
+     * or outside its window, as an expired link is, or in the trash (P2 S4); 404 for an asset pending review.
+     * Drafts can be served only through their own direct share link.
      */
-    protected function unavailableStatus(Asset $asset): ?int
+    protected function unavailableStatus(Share $share, Asset $asset): ?int
     {
         if ($asset->trashed()) {
             return 410;
@@ -771,7 +771,7 @@ class SharedViewerController extends Controller
             return $status;
         }
 
-        return match ($asset->unavailableBecause()) {
+        return match ($this->gate()->assetUnavailableBecause(share: $share, asset: $asset)) {
             null                                                          => null,
             Asset::AVAILABILITY_DRAFT, Asset::AVAILABILITY_PENDING_REVIEW => 404,
             default                                                       => 410,
@@ -956,7 +956,7 @@ class SharedViewerController extends Controller
      */
     protected function renderGone(Share $share, Asset $asset)
     {
-        return $this->renderExpired(share: $share, notAvailable: $asset->unavailableBecause() === Asset::AVAILABILITY_SCHEDULED);
+        return $this->renderExpired(share: $share, notAvailable: $this->gate()->assetUnavailableBecause(share: $share, asset: $asset) === Asset::AVAILABILITY_SCHEDULED);
     }
 
     protected function renderExpiredOrNotFound(string $token)
@@ -1280,7 +1280,7 @@ class SharedViewerController extends Controller
 
     /**
      * The asset a share route serves, or the answer the link gets instead: the asset link's own asset (404 for a
-     * draft or pending one, 410 for an archived, out-of-window or trashed one), or a folder link's file, which is
+     * pending one, 410 for an archived, out-of-window or trashed one), or a container link's file, which is
      * simply not in it when unavailable. The same resolution download() and assetDownload() make.
      */
     protected function servedAsset(string $token, ?int $assetId): Asset|Response
@@ -1301,7 +1301,7 @@ class SharedViewerController extends Controller
             return $this->renderNotFound();
         }
 
-        if ($status = $this->unavailableStatus($asset)) {
+        if ($status = $this->unavailableStatus(share: $share, asset: $asset)) {
             return $status === 410 ? $this->renderGone(share: $share, asset: $asset) : $this->renderNotFound();
         }
 

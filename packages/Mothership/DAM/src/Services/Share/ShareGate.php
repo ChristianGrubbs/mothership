@@ -96,6 +96,12 @@ class ShareGate
         return $share !== null && $share->isActive() ? $share : null;
     }
 
+    /** Only a direct link to this asset can serve it while it is a draft. */
+    public function assetUnavailableBecause(Share $share, Asset $asset): ?string
+    {
+        return $asset->unavailableBecause(allowDraft: $share->share_type === Share::TYPE_ASSET && $share->target_id === $asset->id);
+    }
+
     /**
      * Whether the link's creator can still see its target (P2 S5b creator access). A deleted or disabled creator
      * cannot. A target the link's own rules already close (missing, trashed, unavailable) is left to those rules, so
@@ -117,7 +123,7 @@ class ShareGate
         if ($share->share_type === Share::TYPE_ASSET) {
             $asset = Asset::withTrashed()->where('id', $share->target_id)->first();
 
-            if ($asset === null || $asset->trashed() || $asset->unavailableBecause() !== null) {
+            if ($asset === null || $asset->trashed() || $this->assetUnavailableBecause(share: $share, asset: $asset) !== null) {
                 return true;
             }
 
