@@ -70,14 +70,16 @@ it('stores only a hash of the link token and shows the servable members in posit
         ->and(Crypt::decryptString($row->token_encrypted))->toBe($token);
 
     $withdrawn = p4cImage($this->owner, ['availability' => Asset::AVAILABILITY_ARCHIVED], name: 'withdrawn');
+    $draft = p4cImage($this->owner, name: 'draft');
     $trashed = p4cImage($this->owner, name: 'trashed');
-    p4cAdd($this->collection, $this->owner, [$withdrawn, $trashed]);
+    p4cAdd($this->collection, $this->owner, [$withdrawn, $draft, $trashed]);
+    $draft->update(['availability' => Asset::AVAILABILITY_DRAFT]);
     $trashed->delete();
     $outsider = p4cImage($this->owner, name: 'outsider');
 
     $page = p4cGet(route('dam.share.show', $token))->assertOk()
         ->assertSee($this->first->file_name)->assertSee($this->second->file_name)
-        ->assertDontSee($withdrawn->file_name)->assertDontSee($trashed->file_name)->assertDontSee($outsider->file_name);
+        ->assertDontSee($withdrawn->file_name)->assertDontSee($draft->file_name)->assertDontSee($trashed->file_name)->assertDontSee($outsider->file_name);
     expect(strpos($page->getContent(), $this->second->file_name))->toBeLessThan(strpos($page->getContent(), $this->first->file_name));
 
     expect(collect(p4cGet(route('dam.share.list_assets', $token))->assertOk()->json('data'))->pluck('id')->map(fn ($id) => (int) $id)->all())
@@ -93,7 +95,7 @@ it('stores only a hash of the link token and shows the servable members in posit
     $missingId = Asset::withTrashed()->max('id') + 1000;
     foreach (['member', 'preview', 'download', 'thumbnail'] as $name) {
         $missing = p4cGet(p4cLinkRoutes($token, $missingId)[$name]);
-        foreach (['outsider' => $outsider, 'withdrawn' => $withdrawn, 'trashed' => $trashed] as $case => $asset) {
+        foreach (['outsider' => $outsider, 'withdrawn' => $withdrawn, 'draft' => $draft, 'trashed' => $trashed] as $case => $asset) {
             $hidden = p4cGet(p4cLinkRoutes($token, $asset->id)[$name]);
             expect($hidden->getStatusCode())->toBe($missing->getStatusCode(), "{$case} {$name}")
                 ->and($hidden->getStatusCode())->toBe(404, "{$case} {$name}");

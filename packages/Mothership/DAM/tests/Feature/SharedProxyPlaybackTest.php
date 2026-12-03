@@ -137,6 +137,7 @@ it('streams the proxy\'s own bytes with Range support, while the download stays 
 it('checks the link, the password, availability and trash on the proxy route', function () {
     $asset = s6Video();
     s6PublishProxy($asset);
+    $asset->update(['availability' => Asset::AVAILABILITY_DRAFT]);
 
     $expired = Share::factory()->forAsset($asset->id)->expired()->create();
     $revoked = Share::factory()->forAsset($asset->id)->revoked()->create();
@@ -158,9 +159,9 @@ it('checks the link, the password, availability and trash on the proxy route', f
     $live = Share::factory()->forAsset($asset->id)->create();
     $this->get(route('dam.share.proxy', $live->urlToken()))->assertOk();
 
-    // The decided status answers: a draft 404, an archived or out-of-window asset 410, a trashed one 410.
+    // Pending review answers 404; archived, out-of-window and trashed assets answer 410.
     foreach ([
-        [['availability' => Asset::AVAILABILITY_DRAFT], 404],
+        [['availability' => Asset::AVAILABILITY_PENDING_REVIEW], 404],
         [['availability' => Asset::AVAILABILITY_ARCHIVED], 410],
         [['availability' => Asset::AVAILABILITY_AVAILABLE, 'available_until' => now()->subMinute()], 410],
         [['availability' => Asset::AVAILABILITY_AVAILABLE, 'available_until' => null, 'deleted_at' => now()], 410],
@@ -169,11 +170,12 @@ it('checks the link, the password, availability and trash on the proxy route', f
         expect($this->get(route('dam.share.proxy', $live->urlToken()))->getStatusCode())->toBe($status, json_encode(array_keys($attributes)));
     }
 
-    // A folder link's member that is not out for use is simply not in it.
+    // The draft streams with the direct link; the folder link omits it.
     DB::table('dam_assets')->where('id', $asset->id)->update(['deleted_at' => null, 'availability' => Asset::AVAILABILITY_DRAFT]);
     $folder = Directory::create(['name' => 'S6 gated folder', 'parent_id' => null]);
     $asset->directories()->attach($folder->id);
     $folderLink = Share::factory()->forDirectory($folder->id)->create();
+    $this->get(route('dam.share.proxy', $live->urlToken()), ['Range' => 'bytes=0-3'])->assertStatus(206);
     $this->get(route('dam.share.asset_proxy', ['token' => $folderLink->urlToken(), 'assetId' => $asset->id]))->assertNotFound();
 });
 

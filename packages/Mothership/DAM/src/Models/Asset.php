@@ -366,13 +366,13 @@ class Asset extends Model implements AssetContract, HistoryAuditable
 
     /**
      * Why the asset is not out for use right now: draft, pending_review or archived for its state, scheduled or
-     * expired for its window; null when it is available. The state wins over the window.
+     * expired for its window; null when it is available. An explicitly allowed draft still follows its window.
      */
-    public function unavailableBecause(): ?string
+    public function unavailableBecause(bool $allowDraft = false): ?string
     {
         $state = $this->availability ?? self::AVAILABILITY_AVAILABLE;
 
-        if ($state !== self::AVAILABILITY_AVAILABLE) {
+        if ($state !== self::AVAILABILITY_AVAILABLE && ! ($allowDraft && $state === self::AVAILABILITY_DRAFT)) {
             return $state;
         }
 

@@ -12,7 +12,8 @@ use Mothership\DAM\Models\Share;
 /*
  * P2 S3 through public links: availability and the window apply to links too. An asset link to an archived or
  * closed-window asset answers 410 (the expired-link page), to one whose window has not opened 410 with a neutral
- * "not available" page, to a draft or pending one 404; a folder link simply leaves such assets out of its gallery,
+ * "not available" page, and to a pending one 404. Drafts open through their own asset link. A folder link leaves
+ * unavailable assets out of its gallery,
  * list, viewer, bytes and zip.
  */
 
@@ -33,13 +34,14 @@ function availabilityShareImage(array $attributes = []): Asset
     return $asset->refresh();
 }
 
-it('answers an asset link 410 when the asset is archived or outside its window, 404 when it is a draft or pending', function () {
+it('answers an asset link 410 when the asset is archived or outside its window, 404 when it is pending review', function () {
     $cases = [
-        'archived' => [['availability' => Asset::AVAILABILITY_ARCHIVED], 410],
-        'not yet'  => [['available_from' => now()->addDay()], 410],
-        'expired'  => [['available_until' => now()->subMinute()], 410],
-        'draft'    => [['availability' => Asset::AVAILABILITY_DRAFT], 404],
-        'pending'  => [['availability' => Asset::AVAILABILITY_PENDING_REVIEW], 404],
+        'archived'                => [['availability' => Asset::AVAILABILITY_ARCHIVED], 410],
+        'not yet'                 => [['available_from' => now()->addDay()], 410],
+        'expired'                 => [['available_until' => now()->subMinute()], 410],
+        'draft before its window' => [['availability' => Asset::AVAILABILITY_DRAFT, 'available_from' => now()->addDay()], 410],
+        'draft after its window'  => [['availability' => Asset::AVAILABILITY_DRAFT, 'available_until' => now()->subMinute()], 410],
+        'pending'                 => [['availability' => Asset::AVAILABILITY_PENDING_REVIEW], 404],
     ];
 
     foreach ($cases as $name => [$attributes, $status]) {
@@ -54,7 +56,7 @@ it('answers an asset link 410 when the asset is archived or outside its window, 
             expect($this->get($url)->getStatusCode())->toBe($status, "{$name} {$route}");
         }
 
-        // A draft or pending asset's link reads exactly like an unknown token's, body and all.
+        // A pending asset's link reads exactly like an unknown token's, body and all.
         if ($status === 404) {
             foreach (['dam.share.show', 'dam.share.download'] as $route) {
                 expect($this->get(route($route, $share->urlToken()))->getContent())
@@ -70,7 +72,7 @@ it('answers an asset link 410 when the asset is archived or outside its window, 
 it('records no link visit for a gone or not-found asset link page, only for one that shows the file', function () {
     $visits = fn (Share $share) => DB::table(EventStore::TABLE)->where('name', 'share.link.visited')->where('share_id', $share->id)->count();
     $gone = Share::factory()->forAsset(availabilityShareImage(['availability' => Asset::AVAILABILITY_ARCHIVED])->id)->create();
-    $missing = Share::factory()->forAsset(availabilityShareImage(['availability' => Asset::AVAILABILITY_DRAFT])->id)->create();
+    $missing = Share::factory()->forAsset(availabilityShareImage(['availability' => Asset::AVAILABILITY_PENDING_REVIEW])->id)->create();
     $open = Share::factory()->forAsset(availabilityShareImage()->id)->create();
 
     $this->get(route('dam.share.show', $gone->urlToken()))->assertStatus(410);
@@ -98,6 +100,12 @@ it('leaves an unavailable asset out of a folder link everywhere, as if it were n
     $expired = availabilityShareImage(['file_name' => 'expired-file.png', 'available_until' => now()->subMinute()]);
     $directory->assets()->attach([$shown->id, $draft->id, $expired->id]);
     $share = Share::factory()->forDirectory($directory->id)->create();
+    $direct = Share::factory()->forAsset($draft->id)->create();
+    $this->assertGuest('admin');
+
+    $this->get(route('dam.share.show', $direct->urlToken()))->assertOk()->assertSeeText('draft-file.png');
+    $this->get(route('dam.share.preview', $direct->urlToken()))->assertOk()->assertHeader('Content-Type', 'image/png');
+    $this->get(route('dam.share.thumbnail', ['token' => $direct->urlToken(), 'assetId' => $draft->id]))->assertOk();
 
     $this->get(route('dam.share.show', $share->urlToken()))->assertOk()
         ->assertSeeText('shown-file.png')->assertDontSeeText('draft-file.png')->assertDontSeeText('expired-file.png');
@@ -149,15 +157,14 @@ it('follows the asset when its state changes after the link was made', function 
     $share = Share::factory()->forAsset($asset->id)->create();
     $show = fn () => $this->get(route('dam.share.show', $share->urlToken()));
     $download = fn () => $this->get(route('dam.share.download', $share->urlToken()));
-    $unknown = fn (string $route) => $this->get(route($route, str_repeat('Z', 64)))->getContent();
 
     $show()->assertOk()->assertSeeText('changing-file.png');
     $download()->assertOk();
 
-    // A draft: exactly an unknown link, body and all, and the file name is nowhere.
+    // The same explicit link still opens when the asset becomes a draft.
     $asset->update(['availability' => Asset::AVAILABILITY_DRAFT]);
-    expect($show()->assertNotFound()->getContent())->toBe($unknown('dam.share.show'))
-        ->and($download()->assertNotFound()->getContent())->toBe($unknown('dam.share.download'));
+    $show()->assertOk()->assertSeeText('changing-file.png');
+    $download()->assertOk();
 
     // Its window not yet open: the neutral page, not the file.
     $asset->update(['availability' => Asset::AVAILABILITY_AVAILABLE, 'available_from' => now()->addHour()]);
