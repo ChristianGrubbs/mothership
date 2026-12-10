@@ -2605,6 +2605,7 @@ return [
             'boards-manage'                      => 'Manage own boards',
             'saved-searches'                     => 'Saved searches',
             'library-listing'                    => 'Library listing',
+            'library-favorites'                  => 'Shared favorites',
             'menu'                               => 'DAM',
             'metadata-fields'                    => 'Custom fields',
             'tag-assets'                         => 'Tag assets',

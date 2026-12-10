@@ -120,6 +120,7 @@ return [
     'admin.api.dam.labels.store'                     => 'mutation',
     'admin.api.dam.labels.update'                    => 'mutation',
     'admin.api.dam.library.assets'                   => 'listing',
+    'admin.api.dam.library.favorites'                => 'listing',
     'admin.api.dam.library_tools.create_folder'      => 'mutation',
     'admin.api.dam.library_tools.fetch'              => 'bytes',
     'admin.api.dam.library_tools.get_asset'          => 'metadata',

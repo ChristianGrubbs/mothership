@@ -19,7 +19,7 @@ One line per place under `docs/`. Repository-level guides sit at the root: [READ
 
 - [manual/](manual/) — the user, administrator and developer guides. This is the source of the in-app Help center (`manual/manifest.json` lists the articles; `tools/docs/check_manual.py` checks them).
 - [features/](features/) — feature guides: [Home](features/customizable-home.md), [Home calendar](features/event-calendar.md), [folder access](features/folder-access.md), [Transfers](features/transfers.md).
-- [ops/](ops/) — operations runbooks and acceptance notes: the Studio runtime ([studio-runtime.md](ops/studio-runtime.md)), asset bytes on an object store ([object-storage.md](ops/object-storage.md)), storage and directory integrity, previews (DNG, 360, 3D), uploads, and the Studio AI, depth and clop services.
+- [ops/](ops/) — operations runbooks and acceptance notes: the Studio runtime ([studio-runtime.md](ops/studio-runtime.md)), asset bytes on an object store ([object-storage.md](ops/object-storage.md)), storage and directory integrity, previews (DNG, 360, 3D), uploads, the Studio AI, depth and clop services, and letting one API key read one person's favorites ([shared-favorites.md](ops/shared-favorites.md)).
 
 ## Generated and reference material
 

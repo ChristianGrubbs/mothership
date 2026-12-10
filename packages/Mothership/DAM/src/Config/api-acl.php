@@ -780,6 +780,12 @@ return [
         'route' => 'admin.api.dam.library.assets',
         'sort'  => 1,
     ], [
+        // Another admin's favorites; the server must also list the key's admin as their reader (SharedFavorites).
+        'key'   => 'api.dam.library.favorites',
+        'name'  => 'dam::app.admin.acl.library-favorites',
+        'route' => 'admin.api.dam.library.favorites',
+        'sort'  => 2,
+    ], [
         'key'   => 'api.dam.labels',
         'name'  => 'dam::app.admin.acl.labels',
         'route' => 'admin.api.dam.labels.index',

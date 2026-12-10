@@ -168,6 +168,7 @@
   "admin.api.dam.labels.store": "api.dam.labels.create",
   "admin.api.dam.labels.update": "api.dam.labels.update",
   "admin.api.dam.library.assets": "api.dam.library.get",
+  "admin.api.dam.library.favorites": "api.dam.library.favorites",
   "admin.api.dam.linked_resource.get": "api.dam.linked-resource.get",
   "admin.api.dam.metadata_fields.destroy": "api.dam.metadata-fields.delete",
   "admin.api.dam.metadata_fields.index": "api.dam.assets",

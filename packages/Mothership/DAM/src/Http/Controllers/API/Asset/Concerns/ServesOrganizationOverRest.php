@@ -29,8 +29,9 @@ trait ServesOrganizationOverRest
      * A page of a Library listing: the request's own filters plus the container the route names.
      *
      * @param  array<string, mixed>  $container  e.g. ['label_id' => 3]
+     * @param  int|null  $favoritesOf  another admin's favorites, already allowed by SharedFavorites
      */
-    protected function listing(Request $request, array $container = []): JsonResponse
+    protected function listing(Request $request, array $container = [], ?int $favoritesOf = null): JsonResponse
     {
         $params = LibraryListing::foldPropertyFilters(LibraryListing::restorePropertyKeys(params: $request->query(), rawQuery: (string) $request->server->get('QUERY_STRING', '')));
         $rules = LibraryListing::rules();
@@ -40,11 +41,11 @@ trait ServesOrganizationOverRest
             'per_page' => 'nullable|integer|min:1|max:'.LibraryListing::MAX_PER_PAGE,
         ])->validate();
 
-        return $this->run(params: array_diff_key($validated, ['page' => 1, 'per_page' => 1]) + $container, request: $request);
+        return $this->run(params: array_diff_key($validated, ['page' => 1, 'per_page' => 1]) + $container, request: $request, favoritesOf: $favoritesOf);
     }
 
     /** @param  array<string, mixed>  $params */
-    protected function run(array $params, Request $request, bool $stored = false): JsonResponse
+    protected function run(array $params, Request $request, bool $stored = false, ?int $favoritesOf = null): JsonResponse
     {
         $result = app(LibraryListing::class)->run(
             params: $params,
@@ -52,6 +53,7 @@ trait ServesOrganizationOverRest
             page: $request->integer('page', 1),
             perPage: $request->integer('per_page', 50),
             stored: $stored,
+            favoritesOf: $favoritesOf,
         );
 
         return new JsonResponse(['success' => true, 'data' => $result['assets'], 'meta' => $result['meta']]);

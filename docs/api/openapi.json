@@ -52037,6 +52037,357 @@
         "x-surface": "integration"
       }
     },
+    "/api/v1/rest/library/favorites": {
+      "get": {
+        "description": "List another admin's favorites (admin_id) for an API key the server names as their reader. Two locks: the key holds api.dam.library.favorites (an all-permissions key holds every scope), and the server setting MOTHERSHIP_FAVORITES_READERS lists the pair key's admin:admin_id. Anything else answers 403 {\"error\": \"This action is unauthorized\"}, whoever admin_id is. Takes the Library listing's filters and sorts (page, per_page 1\u2013250, sort_by, sort_order, search, media_type, scope/directory_id/include_subfolders, include_unavailable, the filter_* drawer filters, filter_prop_<name>, filter_labels[] with filter_labels_mode, filter_orientation); label_id, section_id and filter_favorites are refused with 422, even when empty. Access stays the key's admin's: every list and count includes only files that admin may list now, so a favorite they cannot open is neither listed nor counted. meta.organization is {\"type\": \"favorites\", \"admin_id\": <admin_id>}. The key's own favorites stay on library/assets with filter_favorites. See docs/ops/shared-favorites.md.",
+        "operationId": "admin.api.dam.library.favorites",
+        "parameters": [
+          {
+            "description": "The admin whose favorites to list; must be the owner in a reader:owner pair naming the key's admin.",
+            "in": "query",
+            "name": "admin_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "1\u2013250, default 50.",
+            "in": "query",
+            "name": "per_page",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "",
+            "in": "query",
+            "name": "sort_by",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "asc or desc",
+            "in": "query",
+            "name": "sort_order",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "query",
+            "name": "media_type",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "",
+            "in": "query",
+            "name": "filter_labels[]",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "all (default) or any",
+            "in": "query",
+            "name": "filter_labels_mode",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "landscape, portrait or square",
+            "in": "query",
+            "name": "filter_orientation",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "data": [
+                    {
+                      "created_at": "2026-10-07T12:00:00+00:00",
+                      "display_name": "example",
+                      "extension": "png",
+                      "file_name": "example.png",
+                      "file_size": 1234,
+                      "file_type": "image",
+                      "id": 1,
+                      "member_position": null,
+                      "mime_type": "image/png",
+                      "orientation": "landscape",
+                      "updated_at": "2026-10-07T12:00:00+00:00"
+                    }
+                  ],
+                  "meta": {
+                    "current_page": 1,
+                    "last_page": 1,
+                    "organization": {
+                      "admin_id": 4,
+                      "type": "favorites"
+                    },
+                    "per_page": 50,
+                    "sort": "created_at:desc",
+                    "total": 1
+                  },
+                  "success": true
+                },
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "items": {
+                        "properties": {
+                          "created_at": {
+                            "type": "string"
+                          },
+                          "display_name": {
+                            "type": "string"
+                          },
+                          "extension": {
+                            "type": "string"
+                          },
+                          "file_name": {
+                            "type": "string"
+                          },
+                          "file_size": {
+                            "type": "integer"
+                          },
+                          "file_type": {
+                            "type": "string"
+                          },
+                          "id": {
+                            "type": "integer"
+                          },
+                          "member_position": {
+                            "type": "integer"
+                          },
+                          "mime_type": {
+                            "type": "string"
+                          },
+                          "orientation": {
+                            "type": "string"
+                          },
+                          "updated_at": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "meta": {
+                      "properties": {
+                        "current_page": {
+                          "type": "integer"
+                        },
+                        "last_page": {
+                          "type": "integer"
+                        },
+                        "organization": {
+                          "properties": {
+                            "admin_id": {
+                              "type": "integer"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "per_page": {
+                          "type": "integer"
+                        },
+                        "sort": {
+                          "type": "string"
+                        },
+                        "total": {
+                          "type": "integer"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "success": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "A page of the owner's favorites that the key's admin may list."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "message": "Request could not be completed"
+                },
+                "schema": {
+                  "properties": {
+                    "analysis": {
+                      "type": "object"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "errors": {
+                      "type": "object"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "success": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer authentication (integration routes)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "This action is unauthorized"
+                },
+                "schema": {
+                  "properties": {
+                    "analysis": {
+                      "type": "object"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "errors": {
+                      "type": "object"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "success": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The key lacks api.dam.library.favorites (checked first), or, once admin_id is valid, the server does not list the key's admin as admin_id's reader or the listing's viewer is not the key's admin."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "message": "Request could not be completed"
+                },
+                "schema": {
+                  "properties": {
+                    "analysis": {
+                      "type": "object"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "errors": {
+                      "type": "object"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "success": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "A folder named by directory_id with scope=directory, or a label named in filter_labels[], that does not exist or that the key's admin cannot see."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "message": "Request could not be completed"
+                },
+                "schema": {
+                  "properties": {
+                    "analysis": {
+                      "type": "object"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "errors": {
+                      "type": "object"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "success": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "admin_id missing or not a positive integer (checked before the reader pair), or, for a listed reader, label_id, section_id or filter_favorites present (even empty) or another parameter invalid."
+          }
+        },
+        "security": [
+          {
+            "integrationBearer": []
+          }
+        ],
+        "summary": "Library: another admin's favorites",
+        "x-evidence": [
+          "packages/Mothership/DAM/src/Http/Controllers/API/Asset/LibraryController.php",
+          "packages/Mothership/DAM/src/Services/Organization/SharedFavorites.php"
+        ],
+        "x-feature-flags": [],
+        "x-permissions": [
+          "api.dam.library.favorites"
+        ],
+        "x-surface": "integration"
+      }
+    },
     "/api/v1/rest/library/tools/create_folder": {
       "post": {
         "description": "Create a subfolder, or return the folder of that name already there. Runs the library_create_folder tool of the `mothership` MCP server (docs/api/mothership-mcp.md) with the same rules and wording, as the key's own admin; the local launcher (tools/mcp-launcher) is its client. A refusal answers {\"error\": text} with the text the stdio server gives.",
