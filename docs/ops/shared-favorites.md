@@ -13,14 +13,16 @@ signs in as its own admin, so `GET library/assets?filter_favorites=1` lists the 
    default, lets nobody read anyone else's. A malformed pair is ignored.
 
 A key that lacks the permission, a key whose admin is not a listed reader, and an `admin_id` that is not that reader's
-listed owner all get the same `403 {"error": "This action is unauthorized"}`, whoever `admin_id` is. Signed out, the
-route answers 401. The reader's key must be active and not revoked, as for every API route.
+listed owner all get the same `403 {"error": "This action is unauthorized"}`, whoever `admin_id` is. So does a request
+that also carries a web sign-in as another admin: the listing's access is the signed-in admin's, so the pair must name
+that same admin. Signed out, the route answers 401. The reader's key must be active and not revoked, as for every API
+route.
 
 ## What the reader sees
 
 - The Library listing's filters and sorts apply: `search`, `media_type`, `scope`/`directory_id`/`include_subfolders`,
   `include_unavailable`, the `filter_*` drawer filters, `filter_labels[]`, `filter_orientation`, `sort_by`,
-  `sort_order`, `page`, `per_page` (1–250). `label_id`, `section_id` and `filter_favorites` answer 422.
+  `sort_order`, `page`, `per_page` (1–250). `label_id`, `section_id` and `filter_favorites` answer 422, even when empty.
 - Access stays the reader's. Only files the reader's admin may list now are listed or counted, so a favorite in a
   folder the reader cannot open stays hidden. The reader learns which of its visible assets the owner starred, and
   nothing else.
@@ -46,6 +48,11 @@ line or empty it and restart. Nothing is stored: the setting is read on every re
 
 ## Logs
 
-With `DAM_ORGANIZATION_LOGGING` on, each read writes `favorites.shared_read` and each refusal
-`favorites.shared_refused` (level `warning`) to `storage/logs/dam-organization.jsonl`, with `reader_id` and `owner_id`
-only.
+With `DAM_ORGANIZATION_LOGGING` on, these go to `storage/logs/dam-organization.jsonl`:
+
+- `favorites.shared_read` after a listing succeeds, with `reader_id`, `owner_id` and `total`.
+- `favorites.shared_refused` (level `warning`) when the pair check refuses, with `reader_id`, `owner_id` and
+  `same_viewer` (false when a web sign-in as another admin was the reason).
+
+A missing sign-in (401) and a key without the permission (403 from the route's scope) are answered before the pair
+check, and no 422 is logged.

@@ -14807,7 +14807,7 @@
     "operation": {
       "operationId": "admin.api.dam.library.favorites",
       "summary": "Library: another admin's favorites",
-      "description": "List another admin's favorites (admin_id) for an API key the server names as their reader. Two locks: the key holds api.dam.library.favorites (an all-permissions key holds every scope), and the server setting MOTHERSHIP_FAVORITES_READERS lists the pair key's admin:admin_id. Anything else answers 403 {\"error\": \"This action is unauthorized\"}, whoever admin_id is. Takes the Library listing's filters and sorts (page, per_page 1\u2013250, sort_by, sort_order, search, media_type, scope/directory_id/include_subfolders, include_unavailable, the filter_* drawer filters, filter_prop_<name>, filter_labels[] with filter_labels_mode, filter_orientation); label_id, section_id and filter_favorites are refused with 422. Access stays the key's admin's: every list and count includes only files that admin may list now, so a favorite they cannot open is neither listed nor counted. meta.organization is {\"type\": \"favorites\", \"admin_id\": <admin_id>}. The key's own favorites stay on library/assets with filter_favorites. See docs/ops/shared-favorites.md.",
+      "description": "List another admin's favorites (admin_id) for an API key the server names as their reader. Two locks: the key holds api.dam.library.favorites (an all-permissions key holds every scope), and the server setting MOTHERSHIP_FAVORITES_READERS lists the pair key's admin:admin_id. Anything else answers 403 {\"error\": \"This action is unauthorized\"}, whoever admin_id is. Takes the Library listing's filters and sorts (page, per_page 1\u2013250, sort_by, sort_order, search, media_type, scope/directory_id/include_subfolders, include_unavailable, the filter_* drawer filters, filter_prop_<name>, filter_labels[] with filter_labels_mode, filter_orientation); label_id, section_id and filter_favorites are refused with 422, even when empty. Access stays the key's admin's: every list and count includes only files that admin may list now, so a favorite they cannot open is neither listed nor counted. meta.organization is {\"type\": \"favorites\", \"admin_id\": <admin_id>}. The key's own favorites stay on library/assets with filter_favorites. See docs/ops/shared-favorites.md.",
       "security": [
         {
           "integrationBearer": []
@@ -15062,7 +15062,7 @@
           }
         },
         "403": {
-          "description": "The key lacks api.dam.library.favorites, or the server does not list the key's admin as admin_id's reader.",
+          "description": "The key lacks api.dam.library.favorites, the server does not list the key's admin as admin_id's reader, or the request also carries a web sign-in as another admin.",
           "content": {
             "application/json": {
               "schema": {
@@ -15092,7 +15092,7 @@
           }
         },
         "404": {
-          "description": "A folder named by directory_id that the key's admin cannot see.",
+          "description": "A folder named by directory_id, or a label named in filter_labels[], that does not exist or that the key's admin cannot see.",
           "content": {
             "application/json": {
               "schema": {
@@ -15122,7 +15122,7 @@
           }
         },
         "422": {
-          "description": "admin_id missing or not a positive integer, label_id, section_id or filter_favorites given, or another parameter invalid.",
+          "description": "admin_id missing or not a positive integer, label_id, section_id or filter_favorites present (even empty), or another parameter invalid.",
           "content": {
             "application/json": {
               "schema": {

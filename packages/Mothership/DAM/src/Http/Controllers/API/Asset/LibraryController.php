@@ -42,17 +42,21 @@ class LibraryController extends OrganizationController
     {
         $ownerId = (int) validator($request->query(), ['admin_id' => 'required|integer|min:1'])->validate()['admin_id'];
         $readerId = $request->user('api')?->getKey();
+        // The admin the pair names must be the one the listing scopes access for, or one admin would authorize the
+        // read while another decided what it can see.
+        $sameViewer = $readerId !== null && (int) $readerId === $this->viewerId();
 
-        if ($readerId === null || ! $shared->allows(readerId: (int) $readerId, ownerId: $ownerId)) {
-            OrganizationLog::write(event: 'favorites.shared_refused', ctx: ['reader_id' => (int) $readerId, 'owner_id' => $ownerId], level: 'warning');
+        if (! $sameViewer || ! $shared->allows(readerId: (int) $readerId, ownerId: $ownerId)) {
+            OrganizationLog::write(event: 'favorites.shared_refused', ctx: ['reader_id' => (int) $readerId, 'owner_id' => $ownerId, 'same_viewer' => $sameViewer], level: 'warning');
 
             return new JsonResponse(['error' => 'This action is unauthorized'], 403);
         }
 
-        // A container or the viewer's own favorites would change what this listing means, so they are refused.
-        validator($request->query(), ['label_id' => 'prohibited', 'section_id' => 'prohibited', 'filter_favorites' => 'prohibited'])->validate();
-        OrganizationLog::write(event: 'favorites.shared_read', ctx: ['reader_id' => (int) $readerId, 'owner_id' => $ownerId]);
+        // A container or the viewer's own favorites would change what this listing means: refused even when empty.
+        validator($request->query(), ['label_id' => 'missing', 'section_id' => 'missing', 'filter_favorites' => 'missing'])->validate();
+        $response = $this->listing(request: $request, favoritesOf: $ownerId);
+        OrganizationLog::write(event: 'favorites.shared_read', ctx: ['reader_id' => (int) $readerId, 'owner_id' => $ownerId, 'total' => (int) ($response->getData(true)['meta']['total'] ?? 0)]);
 
-        return $this->listing(request: $request, favoritesOf: $ownerId);
+        return $response;
     }
 }

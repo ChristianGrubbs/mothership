@@ -7,6 +7,7 @@ use Mothership\DAM\Models\Asset;
 use Mothership\DAM\Models\Directory;
 use Mothership\DAM\Models\Label;
 use Mothership\DAM\Models\SavedSearch;
+use Mothership\DAM\Services\Access\AccessModel;
 use Mothership\DAM\Services\DirectoryPermissionService;
 
 /*
@@ -227,6 +228,12 @@ it('lists another admin\'s favorites for the key the server names as their reade
     // The plain filter stays the caller's own, and the shared route's admin_id means nothing to it.
     expect(restIds('admin.api.dam.library.assets', ['filter_favorites' => 1]))->toBe([$this->video->id])
         ->and(restIds('admin.api.dam.library.assets', ['filter_favorites' => 1, 'admin_id' => $owner->id]))->toBe([$this->video->id]);
+
+    // A saved search of favorites runs as its runner's own, and cannot store whose favorites.
+    $search = (int) rest('POST', 'admin.api.dam.saved-searches.store', data: ['name' => 'Starred', 'definition' => ['filter_favorites' => 1]])->assertCreated()->json('data.id');
+    expect(restIds('admin.api.dam.saved-searches.assets', [$search]))->toBe([$this->video->id]);
+    rest('POST', 'admin.api.dam.saved-searches.store', data: ['name' => 'Theirs', 'definition' => ['admin_id' => $owner->id]])->assertUnprocessable()->assertJsonValidationErrors('definition');
+
     // Back to the owner's key, resolved afresh as on a new request.
     $this->headers = $ownerHeaders;
     app('auth')->forgetGuards();
@@ -275,15 +282,22 @@ it('refuses shared favorites to a key without the permission, to an unlisted rea
     sharedFavoritesRefused(['admin_id' => $owner->id]);
     expect(restIds('admin.api.dam.library.assets', ['filter_favorites' => 1]))->toBe([]);
 
-    // The same reader with the permission ticked reads them.
+    // The same reader with only that permission ticked reads them, and nothing else.
     $this->headers = organizeApiHeaders($this->role, permissions: ['api.dam.library.favorites']);
     config(['dam.favorites_readers' => "{$this->apiCaller->id}:{$owner->id}"]);
     expect(sharedFavoriteIds(['admin_id' => $owner->id]))->toBe([$this->tall->id]);
+    rest('GET', 'admin.api.dam.library.assets')->assertForbidden();
 
-    // The allowed reader still cannot change what the listing means, or leave out whose favorites.
-    rest('GET', 'admin.api.dam.library.favorites', ['admin_id' => $owner->id, 'filter_favorites' => 1])->assertUnprocessable();
-    rest('GET', 'admin.api.dam.library.favorites', ['admin_id' => $owner->id, 'label_id' => 1])->assertUnprocessable();
-    rest('GET', 'admin.api.dam.library.favorites')->assertUnprocessable();
+    // The allowed reader still cannot change what the listing means, even with an empty value, or leave out whose.
+    foreach ([['filter_favorites', 1], ['filter_favorites', 0], ['filter_favorites', ''], ['label_id', 1], ['label_id', ''], ['section_id', 1], ['section_id', '']] as [$key, $value]) {
+        $this->withHeaders($this->headers)->getJson(route('admin.api.dam.library.favorites').'?admin_id='.$owner->id.'&'.$key.'='.$value)->assertUnprocessable()->assertJsonValidationErrors($key);
+    }
+    rest('GET', 'admin.api.dam.library.favorites')->assertUnprocessable()->assertJsonValidationErrors('admin_id');
+
+    // A web sign-in as someone else on the same request does not borrow the key's pair: the admin the pair names
+    // must be the one whose access the listing uses.
+    $this->actingAs($stranger, 'admin');
+    sharedFavoritesRefused(['admin_id' => $owner->id]);
 
     // Signed out, the API answers 401.
     $this->flushHeaders();
@@ -291,18 +305,41 @@ it('refuses shared favorites to a key without the permission, to an unlisted rea
     $this->getJson(route('admin.api.dam.library.favorites', ['admin_id' => $owner->id]))->assertUnauthorized();
 });
 
-it('leaves a hidden file out of another admin\'s shared favorites and their count', function () {
-    // The owner starred a clip in a folder this reader cannot open.
-    organizeApiHeaders($this->role);
+it('leaves a hidden file out of another admin\'s shared favorites and their count', function (string $model) {
+    // The owner may open a clip the reader cannot, and starred it beside a file both may open.
+    $ownerRole = organizeRole();
+    organizeGrant(role: $ownerRole, directory: $this->open);
+    organizeGrant(role: $ownerRole, directory: $this->closed);
+    $ownerHeaders = organizeApiHeaders($ownerRole);
     $owner = $this->apiCaller;
     $this->headers = organizeApiHeaders($this->role);
+    $reader = $this->apiCaller;
+    DB::table('dam_configuration')->updateOrInsert(['key' => AccessModel::KEY], ['value' => $model]);
+    app(AccessModel::class)->flush();
+    if ($model === AccessModel::LISTS) {
+        foreach ([[$owner, [$this->open, $this->closed], [$this->wide, $this->hidden]], [$reader, [$this->open], [$this->wide]]] as [$admin, $folders, $assets]) {
+            foreach ($folders as $folder) {
+                DB::table('dam_directory_user_access')->insert(['directory_id' => $folder->id, 'admin_id' => $admin->id]);
+            }
+            foreach ($assets as $asset) {
+                DB::table('dam_asset_user_access')->insert(['asset_id' => $asset->id, 'admin_id' => $admin->id]);
+            }
+        }
+    }
+    app(DirectoryPermissionService::class)->flush();
     foreach ([$this->wide, $this->hidden] as $asset) {
         DB::table('dam_asset_favorites')->insert(['admin_id' => $owner->id, 'dam_asset_id' => $asset->id, 'created_at' => now()]);
     }
-    config(['dam.favorites_readers' => "{$this->apiCaller->id}:{$owner->id}"]);
+    config(['dam.favorites_readers' => "{$reader->id}:{$owner->id}"]);
 
     $listing = rest('GET', 'admin.api.dam.library.favorites', ['admin_id' => $owner->id])->assertOk();
     expect(array_map('intval', array_column($listing->json('data'), 'id')))->toBe([$this->wide->id])
         ->and($listing->json('meta.total'))->toBe(1)
         ->and($listing->getContent())->not->toContain('red-hidden');
-});
+
+    // The owner lists both, so the reader's answer is the reader's access and not the owner's.
+    $this->headers = $ownerHeaders;
+    app('auth')->forgetGuards();
+    app(DirectoryPermissionService::class)->flush();
+    expect(restIds('admin.api.dam.library.assets', ['filter_favorites' => 1]))->toEqualCanonicalizing([$this->wide->id, $this->hidden->id]);
+})->with([AccessModel::GRANTS, AccessModel::LISTS]);
