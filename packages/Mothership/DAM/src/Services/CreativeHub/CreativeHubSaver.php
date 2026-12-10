@@ -23,6 +23,7 @@ use Mothership\DAM\Services\ContentStore;
 use Mothership\DAM\Services\Lineage;
 use Mothership\DAM\Services\RoleBuilder;
 use Mothership\DAM\Services\Stack\StackMembers;
+use Mothership\DAM\Support\BlendFileReader;
 use Mothership\DAM\Support\StackFileName;
 use Mothership\User\Models\Admin;
 use Symfony\Component\Mime\MimeTypes;
@@ -38,6 +39,9 @@ final class CreativeHubSaver
 
     /** A finfo result that names no format of its own: accepted only where the expected type is itself textual. */
     private const GENERIC_CONTENT = ['text/plain', 'application/octet-stream'];
+
+    /** finfo results for a compressed .blend: the wrapper's type, which libraryContentMatches looks inside. */
+    private const BLEND_WRAPPER_MIMES = ['application/zstd', 'application/x-zstd', 'application/gzip', 'application/x-gzip'];
 
     /** Extensions whose content is decided by signatureMatches, not by finfo's MIME: kind => zip (with its marker entry prefix) or dxf. */
     private const SIGNATURE_TYPES = [
@@ -435,7 +439,15 @@ final class CreativeHubSaver
                 && StackFileName::localFileIsDng(path: $path);
         }
 
-        return self::contentMatches(detectedMime: $detectedMime, extension: $extension, path: $path);
+        if (self::contentMatches(detectedMime: $detectedMime, extension: $extension, path: $path)) {
+            return true;
+        }
+
+        // Blender 3+ saves zstd-compressed by default (Blender 2.x could gzip a save), and finfo names only the
+        // wrapper. The Blender header inside the wrapper decides it, so a .blend saved as Blender writes it is kept.
+        return strtolower($extension) === 'blend'
+            && in_array(strtolower($detectedMime), self::BLEND_WRAPPER_MIMES, true)
+            && (new BlendFileReader)->header(path: $path) !== null;
     }
 
     /**

@@ -122,6 +122,21 @@ final class BlendFileReader
     }
 
     /**
+     * The file header alone, through any gzip or zstd wrapper. It reads at most 17 bytes of the (decompressed)
+     * stream, so it is a cheap check that bytes are a .blend whatever Blender compressed them with.
+     *
+     * @return array{version: int, file_format_version: int, pointer_size: int, little_endian: bool, bhead_size: int}|null
+     */
+    public function header(string $path): ?array
+    {
+        try {
+            return $this->open($path) === null ? null : $this->readHeader();
+        } finally {
+            $this->close();
+        }
+    }
+
+    /**
      * The thumbnail as a JPEG, flipped upright and flattened onto white (a poster has no alpha), or null
      * when GD cannot build it.
      *
