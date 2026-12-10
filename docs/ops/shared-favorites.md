@@ -13,10 +13,14 @@ signs in as its own admin, so `GET library/assets?filter_favorites=1` lists the 
    default, lets nobody read anyone else's. A malformed pair is ignored.
 
 A key that lacks the permission, a key whose admin is not a listed reader, and an `admin_id` that is not that reader's
-listed owner all get the same `403 {"error": "This action is unauthorized"}`, whoever `admin_id` is. So does a request
-that also carries a web sign-in as another admin: the listing's access is the signed-in admin's, so the pair must name
-that same admin. Signed out, the route answers 401. The reader's key must be active and not revoked, as for every API
-route.
+listed owner all get the same `403 {"error": "This action is unauthorized"}`, whoever `admin_id` is. The pair must
+also name the admin whose access the listing uses: if anything on the request resolves another admin as the viewer,
+the answer is the same 403. The REST routes start no web session, so today that is a guard against a future change,
+not something a browser cookie can trigger. Signed out, the route answers 401. The reader's key must be active and not
+revoked, as for every API route.
+
+Order: the route's scope is checked first (403), then `admin_id` must be a positive integer (422), then the reader pair
+and viewer (403), then the listing's own parameters (422 or 404).
 
 ## What the reader sees
 
@@ -52,7 +56,7 @@ With `DAM_ORGANIZATION_LOGGING` on, these go to `storage/logs/dam-organization.j
 
 - `favorites.shared_read` after a listing succeeds, with `reader_id`, `owner_id` and `total`.
 - `favorites.shared_refused` (level `warning`) when the pair check refuses, with `reader_id`, `owner_id` and
-  `same_viewer` (false when a web sign-in as another admin was the reason).
+  `same_viewer` (false when the listing's viewer is not the key's admin).
 
 A missing sign-in (401) and a key without the permission (403 from the route's scope) are answered before the pair
 check, and no 422 is logged.

@@ -225,12 +225,20 @@ it('lists another admin\'s favorites for the key the server names as their reade
         ->and(sharedFavoriteIds(['admin_id' => $owner->id, 'search' => 'blue']))->toBe([$this->tall->id])
         ->and(sharedFavoriteIds(['admin_id' => $owner->id, 'filter_orientation' => 'landscape']))->toBe([$this->wide->id]);
 
+    // The listing's own lookups answer as on library/assets: a folder the reader cannot open reads as a missing one,
+    // and so does a missing label.
+    $hiddenFolder = rest('GET', 'admin.api.dam.library.favorites', ['admin_id' => $owner->id, 'scope' => 'directory', 'directory_id' => $this->closed->id])->assertNotFound();
+    $missingFolder = rest('GET', 'admin.api.dam.library.favorites', ['admin_id' => $owner->id, 'scope' => 'directory', 'directory_id' => $this->closed->id + 1000])->assertNotFound();
+    expect($hiddenFolder->json('message'))->toBe($missingFolder->json('message'));
+    rest('GET', 'admin.api.dam.library.favorites', ['admin_id' => $owner->id, 'filter_labels' => [999999]])->assertNotFound();
+
     // The plain filter stays the caller's own, and the shared route's admin_id means nothing to it.
     expect(restIds('admin.api.dam.library.assets', ['filter_favorites' => 1]))->toBe([$this->video->id])
         ->and(restIds('admin.api.dam.library.assets', ['filter_favorites' => 1, 'admin_id' => $owner->id]))->toBe([$this->video->id]);
 
-    // A saved search of favorites runs as its runner's own, and cannot store whose favorites.
-    $search = (int) rest('POST', 'admin.api.dam.saved-searches.store', data: ['name' => 'Starred', 'definition' => ['filter_favorites' => 1]])->assertCreated()->json('data.id');
+    // A saved search of favorites runs as its runner's own (the owner runs this shared one below), and cannot store
+    // whose favorites.
+    $search = (int) rest('POST', 'admin.api.dam.saved-searches.store', data: ['name' => 'Starred', 'definition' => ['filter_favorites' => 1], 'visibility' => 'shared'])->assertCreated()->json('data.id');
     expect(restIds('admin.api.dam.saved-searches.assets', [$search]))->toBe([$this->video->id]);
     rest('POST', 'admin.api.dam.saved-searches.store', data: ['name' => 'Theirs', 'definition' => ['admin_id' => $owner->id]])->assertUnprocessable()->assertJsonValidationErrors('definition');
 
@@ -238,7 +246,8 @@ it('lists another admin\'s favorites for the key the server names as their reade
     $this->headers = $ownerHeaders;
     app('auth')->forgetGuards();
     app(DirectoryPermissionService::class)->flush();
-    expect(restIds('admin.api.dam.library.assets', ['filter_favorites' => 1]))->toEqualCanonicalizing([$this->tall->id, $this->wide->id]);
+    expect(restIds('admin.api.dam.library.assets', ['filter_favorites' => 1]))->toEqualCanonicalizing([$this->tall->id, $this->wide->id])
+        ->and(restIds('admin.api.dam.saved-searches.assets', [$search]))->toEqualCanonicalizing([$this->tall->id, $this->wide->id]);
 
     // On the web each person still sees their own favorites.
     $this->actingAs($reader, 'admin');
@@ -294,8 +303,8 @@ it('refuses shared favorites to a key without the permission, to an unlisted rea
     }
     rest('GET', 'admin.api.dam.library.favorites')->assertUnprocessable()->assertJsonValidationErrors('admin_id');
 
-    // A web sign-in as someone else on the same request does not borrow the key's pair: the admin the pair names
-    // must be the one whose access the listing uses.
+    // The admin the pair names must be the one whose access the listing uses: when another admin resolves as the
+    // viewer (injected here; the REST routes start no web session), the key's pair does not carry over.
     $this->actingAs($stranger, 'admin');
     sharedFavoritesRefused(['admin_id' => $owner->id]);
 

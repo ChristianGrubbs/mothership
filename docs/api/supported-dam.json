@@ -15062,7 +15062,7 @@
           }
         },
         "403": {
-          "description": "The key lacks api.dam.library.favorites, the server does not list the key's admin as admin_id's reader, or the request also carries a web sign-in as another admin.",
+          "description": "The key lacks api.dam.library.favorites (checked first), or, once admin_id is valid, the server does not list the key's admin as admin_id's reader or the listing's viewer is not the key's admin.",
           "content": {
             "application/json": {
               "schema": {
@@ -15092,7 +15092,7 @@
           }
         },
         "404": {
-          "description": "A folder named by directory_id, or a label named in filter_labels[], that does not exist or that the key's admin cannot see.",
+          "description": "A folder named by directory_id with scope=directory, or a label named in filter_labels[], that does not exist or that the key's admin cannot see.",
           "content": {
             "application/json": {
               "schema": {
@@ -15122,7 +15122,7 @@
           }
         },
         "422": {
-          "description": "admin_id missing or not a positive integer, label_id, section_id or filter_favorites present (even empty), or another parameter invalid.",
+          "description": "admin_id missing or not a positive integer (checked before the reader pair), or, for a listed reader, label_id, section_id or filter_favorites present (even empty) or another parameter invalid.",
           "content": {
             "application/json": {
               "schema": {
