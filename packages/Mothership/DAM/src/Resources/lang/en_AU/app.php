@@ -2599,6 +2599,7 @@ return [
             'boards-manage'                      => 'Manage own boards',
             'saved-searches'                     => 'Saved searches',
             'library-listing'                    => 'Library listing',
+            'library-favorites'                  => 'Shared favourites',
             'menu'                               => 'DAM',
             'metadata-fields'                    => 'Custom fields',
             'tag-assets'                         => 'Tag assets',

@@ -9118,6 +9118,25 @@
         "source": "packages/Mothership/DAM/src/Http/Controllers/API/Asset/LibraryController.php"
     },
     {
+        "id": "GET * /api/v1/rest/library/favorites",
+        "method": "GET",
+        "domain": "*",
+        "uri": "/api/v1/rest/library/favorites",
+        "name": "admin.api.dam.library.favorites",
+        "action": "Mothership\\DAM\\Http\\Controllers\\API\\Asset\\LibraryController@favorites",
+        "middleware": [
+            "api",
+            "auth:api",
+            "api.scope",
+            "accept.json",
+            "request.locale"
+        ],
+        "wheres": {
+            "id": "[0-9]+"
+        },
+        "source": "packages/Mothership/DAM/src/Http/Controllers/API/Asset/LibraryController.php"
+    },
+    {
         "id": "GET * /api/v1/rest/linked-resource/{id}",
         "method": "GET",
         "domain": "*",
@@ -17617,6 +17636,25 @@
         "uri": "/api/v1/rest/library/assets",
         "name": "admin.api.dam.library.assets",
         "action": "Mothership\\DAM\\Http\\Controllers\\API\\Asset\\LibraryController@assets",
+        "middleware": [
+            "api",
+            "auth:api",
+            "api.scope",
+            "accept.json",
+            "request.locale"
+        ],
+        "wheres": {
+            "id": "[0-9]+"
+        },
+        "source": "packages/Mothership/DAM/src/Http/Controllers/API/Asset/LibraryController.php"
+    },
+    {
+        "id": "HEAD * /api/v1/rest/library/favorites",
+        "method": "HEAD",
+        "domain": "*",
+        "uri": "/api/v1/rest/library/favorites",
+        "name": "admin.api.dam.library.favorites",
+        "action": "Mothership\\DAM\\Http\\Controllers\\API\\Asset\\LibraryController@favorites",
         "middleware": [
             "api",
             "auth:api",

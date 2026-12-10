@@ -7997,6 +7997,15 @@
     "reviewed": true
   },
   {
+    "id": "HEAD * /api/v1/rest/library/favorites",
+    "kind": "head-alias",
+    "reason": "Laravel HEAD alias; see corresponding GET identity.",
+    "sources": [
+      "packages/Mothership/DAM/src/Http/Controllers/API/Asset/LibraryController.php"
+    ],
+    "reviewed": true
+  },
+  {
     "id": "HEAD * /api/v1/rest/linked-resource/{id}",
     "kind": "head-alias",
     "reason": "Laravel HEAD alias; see corresponding GET identity.",

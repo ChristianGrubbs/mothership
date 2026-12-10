@@ -167,12 +167,18 @@ class LibraryListing
      *
      * @param  array<string, mixed>  $params  validated against rules()
      * @param  bool  $stored  a saved definition: a label the viewer cannot see matches nothing instead of a 404
+     * @param  int|null  $favoritesOf  list this admin's favorites instead of the viewer's; the caller has already
+     *                                 checked SharedFavorites, and access stays the viewer's
      * @return array{assets: array<int, array<string, mixed>>, meta: array<string, mixed>}
      */
-    public function run(array $params, AccessContext $context, int $page = 1, int $perPage = 50, bool $stored = false): array
+    public function run(array $params, AccessContext $context, int $page = 1, int $perPage = 50, bool $stored = false, ?int $favoritesOf = null): array
     {
         $viewerId = VisibleAssets::viewerId();
         $scope = LibraryOrganizationFilters::resolve(params: $params, viewerId: $viewerId, lenient: $stored);
+
+        if ($favoritesOf !== null) {
+            $scope = $scope->withFavoritesOf(adminId: $favoritesOf);
+        }
         $perPage = max(1, min(self::MAX_PER_PAGE, $perPage));
         $page = max(1, $page);
 

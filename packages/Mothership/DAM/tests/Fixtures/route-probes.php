@@ -235,6 +235,7 @@ return [
     'admin.api.dam.labels.assets.index'       => [$p4Organization],
     'admin.api.dam.labels.index'              => [$p4Organization],
     'admin.api.dam.library.assets'            => [$p4Organization],
+    'admin.api.dam.library.favorites'         => [['Feature/OrganizationApiTest.php', 'leaves a hidden file out of another admin\'s shared favorites and their count']],
     'admin.api.dam.saved-searches.assets'     => [$p4Organization],
     'admin.api.dam.sections.assets'           => [$p4Organization],
     'admin.api.dam.sections.index'            => [$p4Organization],

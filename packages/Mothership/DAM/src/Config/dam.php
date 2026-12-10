@@ -67,6 +67,11 @@ return [
     // (roadmap §3.6.10), so the order is the newest-first tie-break; nothing invents a number meanwhile.
     'popularity_sort_enabled' => (bool) env('DAM_POPULARITY_SORT_ENABLED', false),
 
+    // Shared favorites (docs/ops/shared-favorites.md): comma-separated `reader:owner` admin-id pairs. An API key whose
+    // admin is the reader, and which holds api.dam.library.favorites, may list the owner's favorites through
+    // GET library/favorites. Empty, the default, lets nobody read anyone else's favorites.
+    'favorites_readers' => (string) env('MOTHERSHIP_FAVORITES_READERS', ''),
+
     // P6a batch processing: one JSONL line per batch decision, item state change and tool exit, in
     // storage/logs/dam-batch.jsonl (Support/BatchLog). Off by default.
     'batch_logging' => env('DAM_BATCH_LOGGING', false),

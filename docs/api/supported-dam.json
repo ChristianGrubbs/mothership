@@ -14796,6 +14796,365 @@
     }
   },
   {
+    "id": "GET * /api/v1/rest/library/favorites",
+    "kind": "api",
+    "reason": "Supported DAM integration operation.",
+    "reviewed": true,
+    "sources": [
+      "packages/Mothership/DAM/src/Http/Controllers/API/Asset/LibraryController.php",
+      "packages/Mothership/DAM/src/Services/Organization/SharedFavorites.php"
+    ],
+    "operation": {
+      "operationId": "admin.api.dam.library.favorites",
+      "summary": "Library: another admin's favorites",
+      "description": "List another admin's favorites (admin_id) for an API key the server names as their reader. Two locks: the key holds api.dam.library.favorites (an all-permissions key holds every scope), and the server setting MOTHERSHIP_FAVORITES_READERS lists the pair key's admin:admin_id. Anything else answers 403 {\"error\": \"This action is unauthorized\"}, whoever admin_id is. Takes the Library listing's filters and sorts (page, per_page 1\u2013250, sort_by, sort_order, search, media_type, scope/directory_id/include_subfolders, include_unavailable, the filter_* drawer filters, filter_prop_<name>, filter_labels[] with filter_labels_mode, filter_orientation); label_id, section_id and filter_favorites are refused with 422. Access stays the key's admin's: every list and count includes only files that admin may list now, so a favorite they cannot open is neither listed nor counted. meta.organization is {\"type\": \"favorites\", \"admin_id\": <admin_id>}. The key's own favorites stay on library/assets with filter_favorites. See docs/ops/shared-favorites.md.",
+      "security": [
+        {
+          "integrationBearer": []
+        }
+      ],
+      "x-surface": "integration",
+      "x-permissions": [
+        "api.dam.library.favorites"
+      ],
+      "x-feature-flags": [],
+      "x-evidence": [
+        "packages/Mothership/DAM/src/Http/Controllers/API/Asset/LibraryController.php",
+        "packages/Mothership/DAM/src/Services/Organization/SharedFavorites.php"
+      ],
+      "parameters": [
+        {
+          "name": "admin_id",
+          "in": "query",
+          "required": true,
+          "schema": {
+            "type": "integer"
+          },
+          "description": "The admin whose favorites to list; must be the owner in a reader:owner pair naming the key's admin."
+        },
+        {
+          "name": "page",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer"
+          },
+          "description": ""
+        },
+        {
+          "name": "per_page",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer"
+          },
+          "description": "1\u2013250, default 50."
+        },
+        {
+          "name": "sort_by",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          },
+          "description": ""
+        },
+        {
+          "name": "sort_order",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          },
+          "description": "asc or desc"
+        },
+        {
+          "name": "search",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          },
+          "description": ""
+        },
+        {
+          "name": "media_type",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          },
+          "description": ""
+        },
+        {
+          "name": "filter_labels[]",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer"
+          },
+          "description": ""
+        },
+        {
+          "name": "filter_labels_mode",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          },
+          "description": "all (default) or any"
+        },
+        {
+          "name": "filter_orientation",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          },
+          "description": "landscape, portrait or square"
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "A page of the owner's favorites that the key's admin may list.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "data": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "integer"
+                        },
+                        "file_name": {
+                          "type": "string"
+                        },
+                        "display_name": {
+                          "type": "string"
+                        },
+                        "file_type": {
+                          "type": "string"
+                        },
+                        "extension": {
+                          "type": "string"
+                        },
+                        "mime_type": {
+                          "type": "string"
+                        },
+                        "file_size": {
+                          "type": "integer"
+                        },
+                        "orientation": {
+                          "type": "string"
+                        },
+                        "created_at": {
+                          "type": "string"
+                        },
+                        "updated_at": {
+                          "type": "string"
+                        },
+                        "member_position": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  },
+                  "meta": {
+                    "type": "object",
+                    "properties": {
+                      "total": {
+                        "type": "integer"
+                      },
+                      "current_page": {
+                        "type": "integer"
+                      },
+                      "last_page": {
+                        "type": "integer"
+                      },
+                      "per_page": {
+                        "type": "integer"
+                      },
+                      "sort": {
+                        "type": "string"
+                      },
+                      "organization": {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string"
+                          },
+                          "admin_id": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "example": {
+                "success": true,
+                "data": [
+                  {
+                    "id": 1,
+                    "file_name": "example.png",
+                    "display_name": "example",
+                    "file_type": "image",
+                    "extension": "png",
+                    "mime_type": "image/png",
+                    "file_size": 1234,
+                    "orientation": "landscape",
+                    "created_at": "2026-10-07T12:00:00+00:00",
+                    "updated_at": "2026-10-07T12:00:00+00:00",
+                    "member_position": null
+                  }
+                ],
+                "meta": {
+                  "total": 1,
+                  "current_page": 1,
+                  "last_page": 1,
+                  "per_page": 50,
+                  "sort": "created_at:desc",
+                  "organization": {
+                    "type": "favorites",
+                    "admin_id": 4
+                  }
+                }
+              }
+            }
+          }
+        },
+        "401": {
+          "description": "Missing or invalid bearer authentication (integration routes).",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        },
+        "403": {
+          "description": "The key lacks api.dam.library.favorites, or the server does not list the key's admin as admin_id's reader.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "error": "This action is unauthorized"
+              }
+            }
+          }
+        },
+        "404": {
+          "description": "A folder named by directory_id that the key's admin cannot see.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "admin_id missing or not a positive integer, label_id, section_id or filter_favorites given, or another parameter invalid.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  {
     "id": "GET * /api/v1/rest/linked-resource/{id}",
     "kind": "api",
     "reason": "Supported DAM integration operation.",

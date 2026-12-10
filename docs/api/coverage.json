@@ -1,9 +1,9 @@
 {
-  "accounted": 1622,
+  "accounted": 1624,
   "counts": {
-    "api": 307,
+    "api": 308,
     "authentication": 10,
-    "head-alias": 498,
+    "head-alias": 499,
     "health": 1,
     "internal": 762,
     "page": 2,
@@ -12,7 +12,7 @@
     "unsupported": 0
   },
   "missing": [],
-  "registered": 1622,
+  "registered": 1624,
   "routes": [
     {
       "id": "DELETE * /admin/ai-agent/agents/{id}",
@@ -2690,6 +2690,11 @@
       "reason": "Supported DAM integration operation."
     },
     {
+      "id": "GET * /api/v1/rest/library/favorites",
+      "kind": "api",
+      "reason": "Supported DAM integration operation."
+    },
+    {
       "id": "GET * /api/v1/rest/linked-resource/{id}",
       "kind": "api",
       "reason": "Supported DAM integration operation."
@@ -5191,6 +5196,11 @@
     },
     {
       "id": "HEAD * /api/v1/rest/library/assets",
+      "kind": "head-alias",
+      "reason": "Laravel HEAD alias; see corresponding GET identity."
+    },
+    {
+      "id": "HEAD * /api/v1/rest/library/favorites",
       "kind": "head-alias",
       "reason": "Laravel HEAD alias; see corresponding GET identity."
     },

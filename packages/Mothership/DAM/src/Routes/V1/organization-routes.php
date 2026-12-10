@@ -14,6 +14,8 @@ use Mothership\DAM\Http\Controllers\API\Asset\SectionController;
  */
 Route::group(['middleware' => ['auth:api']], function (): void {
     Route::get('library/assets', [LibraryController::class, 'assets'])->name('admin.api.dam.library.assets');
+    // Another admin's favorites, for a key the server lists as their reader (docs/ops/shared-favorites.md).
+    Route::get('library/favorites', [LibraryController::class, 'favorites'])->name('admin.api.dam.library.favorites');
 
     foreach (['labels' => LabelController::class, 'boards' => BoardController::class] as $prefix => $controller) {
         Route::prefix($prefix)->controller($controller)->group(function () use ($prefix): void {
