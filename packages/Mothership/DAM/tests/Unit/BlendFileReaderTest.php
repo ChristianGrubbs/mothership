@@ -191,3 +191,49 @@ it('spells versions the way Blender does', function () {
         ->and(BlendFileReader::versionString(306))->toBe('3.6')
         ->and(BlendFileReader::versionString(500))->toBe('5.0');
 });
+
+it('reads only the header, through gzip or none, for the library save gate', function (string $bytes, int $version, int $formatVersion) {
+    expect((new BlendFileReader)->header(($this->write)($bytes)))
+        ->toMatchArray(['version' => $version, 'file_format_version' => $formatVersion]);
+})->with([
+    'plain legacy'   => [blendFixture(), 402, 0],
+    'plain 5.x'      => [blendFixture(format: 'large'), 500, 1],
+    'gzip legacy'    => [gzencode(blendFixture(format: 'legacy4be')), 279, 0],
+]);
+
+it('reads the header of a zstd save, Blender 3/4 legacy header or a real Blender 5.2 save', function () {
+    $plain = ($this->write)(blendFixture(), 'legacy.blend');
+    exec('zstd -qf -o '.escapeshellarg($plain.'.zst').' '.escapeshellarg($plain).' 2>&1', $output, $code);
+    expect($code)->toBe(0);
+
+    expect((new BlendFileReader)->header($plain.'.zst'))->toMatchArray(['version' => 402, 'file_format_version' => 0])
+        ->and((new BlendFileReader)->header(__DIR__.'/../Fixtures/blender/v0502_thumb_zstd.blend'))
+        ->toMatchArray(['version' => 502, 'file_format_version' => 1]);
+})->skip(fn () => trim((string) shell_exec('command -v zstd')) === '', 'the zstd CLI is not installed here');
+
+it('reads the header of a zstd save larger than its input budget, cut mid-frame', function () {
+    // Incompressible padding keeps the compressed file well past HEADER_INPUT_BYTES, so the decoder sees a cut frame.
+    $plain = ($this->write)(blendFixture(format: 'large').random_bytes(3 * BlendFileReader::HEADER_INPUT_BYTES), 'large.blend');
+    exec('zstd -qf -o '.escapeshellarg($plain.'.zst').' '.escapeshellarg($plain).' 2>&1', $output, $code);
+    expect($code)->toBe(0)
+        ->and(filesize($plain.'.zst'))->toBeGreaterThan(2 * BlendFileReader::HEADER_INPUT_BYTES)
+        ->and((new BlendFileReader)->header($plain.'.zst'))->toMatchArray(['version' => 500, 'file_format_version' => 1]);
+})->skip(fn () => trim((string) shell_exec('command -v zstd')) === '', 'the zstd CLI is not installed here');
+
+it('finds no header in a cut-short zstd frame', function () {
+    $real = (string) file_get_contents(__DIR__.'/../Fixtures/blender/v0502_thumb_zstd.blend');
+
+    expect((new BlendFileReader)->header(($this->write)(substr($real, 0, 8))))->toBeNull();
+})->skip(fn () => trim((string) shell_exec('command -v zstd')) === '', 'the zstd CLI is not installed here');
+
+it('gives up on a header within its input budget', function (string $bytes) {
+    $started = microtime(true);
+
+    expect((new BlendFileReader)->header(($this->write)($bytes)))->toBeNull()
+        ->and(microtime(true) - $started)->toBeLessThan(2.0);
+})->with([
+    'text'                         => 'just some text, not Blender',
+    'gzip of text'                 => gzencode('not a blend either'),
+    'empty gzip members past it'   => str_repeat(gzencode(''), intdiv(BlendFileReader::HEADER_INPUT_BYTES, strlen(gzencode(''))) + 1000).gzencode(blendFixture()),
+    'empty'                        => '',
+]);

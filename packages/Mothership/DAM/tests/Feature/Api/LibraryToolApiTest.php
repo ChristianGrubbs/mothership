@@ -412,6 +412,63 @@ it('checks DNG bytes in library saves into a stack', function (bool $chunked, st
     'plain text'                   => ['This file is not an image.', 'text/plain', 422],
 ]);
 
+// Blender 3+ saves a .blend zstd-compressed by default, and finfo calls it application/zstd: the Blender header inside
+// the wrapper decides it, so a save as Blender writes it is kept and a compressed non-blend is still refused.
+it('checks compressed .blend bytes in library saves into a stack', function (bool $chunked, string $kind, string $mime, int $expectedStatus) {
+    if (in_array($kind, ['blender 5.2 save', 'zstd text'], true) && trim((string) shell_exec('command -v zstd')) === '') {
+        $this->markTestSkipped('the zstd CLI is not installed here');
+    }
+    $zstd = function (string $bytes): string {
+        $plain = $this->scratch.'/in/plain.bin';
+        file_put_contents($plain, $bytes);
+        exec('zstd -qf -o '.escapeshellarg($plain.'.zst').' '.escapeshellarg($plain).' 2>&1', $output, $code);
+        expect($code)->toBe(0);
+
+        return (string) file_get_contents($plain.'.zst');
+    };
+    $bytes = match ($kind) {
+        'blender 5.2 save' => (string) file_get_contents(__DIR__.'/../../Fixtures/blender/v0502_thumb_zstd.blend'),
+        'gzip blend'       => gzencode(blendFixture()),
+        'zstd text'        => $zstd('This file is not a Blender scene.'),
+        'gzip text'        => gzencode('This file is not a Blender scene.'),
+    };
+    $stack = hubAsset($this->folder);
+    $members = fn (): int => DB::table('dam_asset_files')->where('dam_asset_id', $stack->id)->where('role', 'alternate')->count();
+    $path = $this->scratch.'/in/crate-lighting.blend';
+    file_put_contents($path, $bytes);
+    expect((new finfo(FILEINFO_MIME_TYPE))->file($path))->toBe($mime);
+    $sha256 = hash('sha256', $bytes);
+    $arguments = ['local_path' => $path, 'stack_asset_id' => (int) $stack->id, 'producer' => ['tool' => 'blender'], 'request_id' => (string) Str::uuid()];
+    if ($chunked) {
+        config(['dam.explorer.upload.chunk_bytes' => max(64, intdiv(strlen($bytes), 2))]);
+        $metadata = ['size' => strlen($bytes), 'sha256' => $sha256, 'last_modified' => 0];
+        $pending = chunkedSave($this->headers, $arguments, 'crate-lighting.blend', $metadata)->assertStatus(202)->json('upload');
+        sendSaveParts($pending, $bytes, $this->headers);
+        $saved = chunkedSave($this->headers, $arguments, 'crate-lighting.blend', $metadata);
+    } else {
+        $saved = ($this->send)('admin.api.dam.library_tools.save', $arguments, $path);
+    }
+
+    $saved->assertStatus($expectedStatus);
+    if ($expectedStatus === 200) {
+        $saved->assertJsonPath('result.asset_id', (int) $stack->id)->assertJsonPath('result.sha256', $sha256);
+        $listed = ($this->send)('admin.api.dam.library_tools.list_stack', ['asset_id' => (int) $stack->id, 'extension' => 'blend'])
+            ->assertOk()->json('result.files');
+        expect($listed)->toHaveCount(1)
+            ->and($listed[0])->toMatchArray(['file_id' => $saved->json('result.file_id'), 'extension' => 'blend', 'sha256' => $sha256]);
+        expect($members())->toBe(1);
+    } else {
+        $message = $chunked ? 'The upload failed (content_mismatch:' : 'The bytes of crate-lighting.blend are not a .blend file';
+        $saved->assertJsonPath('error', fn (string $error): bool => str_starts_with($error, $message));
+        expect($members())->toBe(0);
+    }
+})->with(['single request' => false, 'in parts' => true])->with([
+    'Blender 5.2 zstd save' => ['blender 5.2 save', 'application/zstd', 200],
+    'gzip-compressed blend' => ['gzip blend', 'application/gzip', 200],
+    'zstd-compressed text'  => ['zstd text', 'application/zstd', 422],
+    'gzip-compressed text'  => ['gzip text', 'application/gzip', 422],
+]);
+
 it('saves a large file into a stack through library_save in parts, resends a part safely, then replays the request_id', function () {
     config(['dam.explorer.upload.chunk_bytes' => 64]);
     $stack = hubAsset($this->folder);

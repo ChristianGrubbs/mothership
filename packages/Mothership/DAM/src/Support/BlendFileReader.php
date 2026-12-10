@@ -33,6 +33,12 @@ final class BlendFileReader
     /** The most decompressed bytes one read walks before it gives up (512 MB). */
     public const DEFAULT_MAX_BYTES = 536870912;
 
+    /** header()'s input budget: room for a zstd frame header and one whole block (at most 128 KiB) before it. */
+    public const HEADER_INPUT_BYTES = 262144;
+
+    /** header()'s deadline for a zstd child to produce the 17 header bytes. */
+    public const HEADER_TIMEOUT_SECONDS = 5;
+
     public const COMPRESSION_NONE = 'none';
 
     public const COMPRESSION_GZIP = 'gzip';
@@ -118,6 +124,40 @@ final class BlendFileReader
             ];
         } finally {
             $this->close();
+        }
+    }
+
+    /**
+     * The file header alone, through any gzip or zstd wrapper: a check that bytes are a .blend whatever Blender
+     * compressed them with, cheap enough for an upload gate. Only the first HEADER_INPUT_BYTES of the file reach a
+     * decoder (copied to a scratch file, so a wrapper of empty gzip members or a stalled zstd cannot read on), at
+     * most 17 decoded bytes are taken, and a stalled zstd is stopped after HEADER_TIMEOUT_SECONDS.
+     *
+     * @return array{version: int, file_format_version: int, pointer_size: int, little_endian: bool, bhead_size: int}|null
+     */
+    public function header(string $path): ?array
+    {
+        $head = @file_get_contents($path, false, null, 0, self::HEADER_INPUT_BYTES);
+
+        if (! is_string($head) || $head === '') {
+            return null;
+        }
+
+        $prefix = tempnam(sys_get_temp_dir(), 'blend-header-');
+
+        if ($prefix === false) {
+            return null;
+        }
+
+        $reader = new self(maxBytes: self::HEADER_INPUT_BYTES, timeoutSeconds: self::HEADER_TIMEOUT_SECONDS, zstdBinary: $this->zstdBinary);
+
+        try {
+            return file_put_contents($prefix, $head) === strlen($head) && $reader->open($prefix) !== null
+                ? $reader->readHeader()
+                : null;
+        } finally {
+            $reader->close();
+            @unlink($prefix);
         }
     }
 
