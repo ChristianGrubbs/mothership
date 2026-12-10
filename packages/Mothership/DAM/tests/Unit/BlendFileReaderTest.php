@@ -211,6 +211,15 @@ it('reads the header of a zstd save, Blender 3/4 legacy header or a real Blender
         ->toMatchArray(['version' => 502, 'file_format_version' => 1]);
 })->skip(fn () => trim((string) shell_exec('command -v zstd')) === '', 'the zstd CLI is not installed here');
 
+it('reads the header of a zstd save larger than its input budget, cut mid-frame', function () {
+    // Incompressible padding keeps the compressed file well past HEADER_INPUT_BYTES, so the decoder sees a cut frame.
+    $plain = ($this->write)(blendFixture(format: 'large').random_bytes(3 * BlendFileReader::HEADER_INPUT_BYTES), 'large.blend');
+    exec('zstd -qf -o '.escapeshellarg($plain.'.zst').' '.escapeshellarg($plain).' 2>&1', $output, $code);
+    expect($code)->toBe(0)
+        ->and(filesize($plain.'.zst'))->toBeGreaterThan(2 * BlendFileReader::HEADER_INPUT_BYTES)
+        ->and((new BlendFileReader)->header($plain.'.zst'))->toMatchArray(['version' => 500, 'file_format_version' => 1]);
+})->skip(fn () => trim((string) shell_exec('command -v zstd')) === '', 'the zstd CLI is not installed here');
+
 it('finds no header in a cut-short zstd frame', function () {
     $real = (string) file_get_contents(__DIR__.'/../Fixtures/blender/v0502_thumb_zstd.blend');
 
