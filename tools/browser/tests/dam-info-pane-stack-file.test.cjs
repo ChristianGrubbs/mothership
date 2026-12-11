@@ -113,6 +113,24 @@ async function mountInfo(run) {
 
 const rows = (page) => page.locator('[data-dam-info-panel] dl.divide-y > div').evaluateAll((nodes) => Object.fromEntries(nodes.map((node) => [node.querySelector('dt').textContent.trim(), node.querySelector('dd').textContent.trim()])));
 
+browserTest('copies the Library reference for the selected stack file', async () => {
+    await mountInfo(async (page) => {
+        await page.evaluate(() => {
+            Object.defineProperty(navigator, 'clipboard', {
+                configurable: true,
+                value: { writeText: async (text) => { window.copiedAsset = text; } },
+            });
+            window.vm.previewVariants = [{ id: 41, is_representative: true, file_name: 'cover.png' }];
+        });
+        const copy = page.locator('[data-dam-copy-asset-info]');
+        await copy.click();
+        assert.match(await page.evaluate(() => window.copiedAsset), /"cover\.png"\nasset_id: 7\nfile_id: 41$/);
+        await page.evaluate(() => Object.assign(window.vm.previewData, { variantName: 'selected.tif', variantFileId: 42 }));
+        await copy.click();
+        assert.match(await page.evaluate(() => window.copiedAsset), /"selected\.tif"\nasset_id: 7\nfile_id: 42$/);
+    });
+});
+
 browserTest('a stacked file on show lists its own name, type, size and pixel size, with the stack\'s fields marked as the stack\'s', async () => {
     await mountInfo(async (page) => {
         const coverRows = await rows(page);

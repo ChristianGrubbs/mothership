@@ -8,6 +8,7 @@ use Mothership\DAM\Http\Controllers\API\Asset\AssetEmbedController;
 use Mothership\DAM\Http\Controllers\API\Asset\AssetRelationshipController;
 use Mothership\DAM\Http\Controllers\API\Asset\AttachmentController;
 use Mothership\DAM\Http\Controllers\API\Asset\AutomationRuleController;
+use Mothership\DAM\Http\Controllers\API\Asset\ChunkUploadController;
 use Mothership\DAM\Http\Controllers\API\Asset\CollectionController;
 use Mothership\DAM\Http\Controllers\API\Asset\CommentController;
 use Mothership\DAM\Http\Controllers\API\Asset\DirectoryController;
@@ -27,6 +28,7 @@ use Mothership\DAM\Http\Controllers\API\Asset\SimilarImageController;
 use Mothership\DAM\Http\Controllers\API\Asset\TagController;
 use Mothership\DAM\Http\Controllers\API\Asset\TemplateController;
 use Mothership\DAM\Http\Controllers\API\Asset\UploadRequestController;
+use Mothership\DAM\Http\Controllers\API\Asset\VectorizationController;
 use Mothership\DAM\Http\Controllers\API\Asset\VideoProxyController;
 
 Route::group([
@@ -45,6 +47,15 @@ Route::group([
                 ->name('admin.api.dam.assets.'.$name.'model-thumbnail.store');
         });
     }
+
+    // A file over the single-request limit, in parts (docs/api/chunked-upload.md); the upload scope, like assets.upload.
+    Route::controller(ChunkUploadController::class)->prefix('assets/upload/chunks')->group(function () {
+        Route::post('', 'initialize')->name('admin.api.dam.assets.chunk_upload.initialize');
+        Route::get('/{uuid}', 'status')->whereUuid('uuid')->name('admin.api.dam.assets.chunk_upload.status');
+        Route::put('/{uuid}/{index}', 'store')->whereUuid('uuid')->whereNumber('index')->name('admin.api.dam.assets.chunk_upload.store');
+        Route::post('/{uuid}/complete', 'complete')->whereUuid('uuid')->name('admin.api.dam.assets.chunk_upload.complete');
+        Route::delete('/{uuid}', 'cancel')->whereUuid('uuid')->name('admin.api.dam.assets.chunk_upload.cancel');
+    });
 
     Route::controller(AssetController::class)->prefix('assets')->group(function () {
         Route::get('', 'index')->name('admin.api.dam.assets.index');
@@ -179,6 +190,16 @@ Route::group([
         Route::get('/{batch}', 'show')->whereNumber('batch')->name('admin.api.dam.batches.show');
         Route::post('/{batch}/items/{item}/retry', 'retry')->whereNumber(['batch', 'item'])->name('admin.api.dam.batches.items.retry');
         Route::post('/{batch}/cancel', 'cancel')->whereNumber('batch')->name('admin.api.dam.batches.cancel');
+    });
+
+    // Image Vectorization for agents (docs/ops/image-vectorization.md): filed onto an asset, or a one-off upload.
+    Route::controller(VectorizationController::class)->group(function () {
+        Route::post('assets/{asset}/vectorize', 'storeForAsset')->whereNumber('asset')->middleware('throttle:10,1')
+            ->name('admin.api.dam.assets.vectorize');
+        Route::post('vectorizations', 'store')->middleware('throttle:10,1')->name('admin.api.dam.vectorizations.store');
+        Route::get('vectorizations/{vectorization}', 'show')->whereUuid('vectorization')->name('admin.api.dam.vectorizations.show');
+        Route::get('vectorizations/{vectorization}/{format}', 'file')->whereUuid('vectorization')->whereIn('format', ['svg', 'pdf'])
+            ->name('admin.api.dam.vectorizations.file');
     });
 
     // P6 D26: tokenized embeds of a video or audio asset, and Retry for its preview proxy.

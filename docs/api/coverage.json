@@ -1,18 +1,18 @@
 {
-  "accounted": 1599,
+  "accounted": 1624,
   "counts": {
-    "api": 288,
+    "api": 308,
     "authentication": 10,
-    "head-alias": 495,
+    "head-alias": 499,
     "health": 1,
-    "internal": 761,
+    "internal": 762,
     "page": 2,
     "public-link": 40,
     "static": 2,
     "unsupported": 0
   },
   "missing": [],
-  "registered": 1599,
+  "registered": 1624,
   "routes": [
     {
       "id": "DELETE * /admin/ai-agent/agents/{id}",
@@ -333,6 +333,11 @@
       "id": "DELETE * /admin/settings/users/edit/{id}",
       "kind": "internal",
       "reason": "Browser/session, installer or framework implementation interface; not a supported bearer integration operation. Actual middleware remains in the route inventory."
+    },
+    {
+      "id": "DELETE * /api/v1/rest/assets/upload/chunks/{uuid}",
+      "kind": "api",
+      "reason": "Supported DAM integration operation: large files in parts."
     },
     {
       "id": "DELETE * /api/v1/rest/assets/{asset}/files/{file}",
@@ -2370,6 +2375,11 @@
       "reason": "Supported DAM integration operation."
     },
     {
+      "id": "GET * /api/v1/rest/assets/upload/chunks/{uuid}",
+      "kind": "api",
+      "reason": "Supported DAM integration operation: large files in parts."
+    },
+    {
       "id": "GET * /api/v1/rest/assets/{asset}/attachments/{attachment}/revisions",
       "kind": "api",
       "reason": "Supported DAM integration operation."
@@ -2680,6 +2690,11 @@
       "reason": "Supported DAM integration operation."
     },
     {
+      "id": "GET * /api/v1/rest/library/favorites",
+      "kind": "api",
+      "reason": "Supported DAM integration operation."
+    },
+    {
       "id": "GET * /api/v1/rest/linked-resource/{id}",
       "kind": "api",
       "reason": "Supported DAM integration operation."
@@ -2841,6 +2856,16 @@
     },
     {
       "id": "GET * /api/v1/rest/upload-requests/{id}/submissions",
+      "kind": "api",
+      "reason": "Supported DAM integration operation."
+    },
+    {
+      "id": "GET * /api/v1/rest/vectorizations/{vectorization}",
+      "kind": "api",
+      "reason": "Supported DAM integration operation."
+    },
+    {
+      "id": "GET * /api/v1/rest/vectorizations/{vectorization}/{format}",
       "kind": "api",
       "reason": "Supported DAM integration operation."
     },
@@ -4860,6 +4885,11 @@
       "reason": "Laravel HEAD alias; see corresponding GET identity."
     },
     {
+      "id": "HEAD * /api/v1/rest/assets/upload/chunks/{uuid}",
+      "kind": "head-alias",
+      "reason": "Laravel HEAD alias; see corresponding GET identity."
+    },
+    {
       "id": "HEAD * /api/v1/rest/assets/{asset}/attachments/{attachment}/revisions",
       "kind": "head-alias",
       "reason": "Laravel HEAD alias; see corresponding GET identity."
@@ -5170,6 +5200,11 @@
       "reason": "Laravel HEAD alias; see corresponding GET identity."
     },
     {
+      "id": "HEAD * /api/v1/rest/library/favorites",
+      "kind": "head-alias",
+      "reason": "Laravel HEAD alias; see corresponding GET identity."
+    },
+    {
       "id": "HEAD * /api/v1/rest/linked-resource/{id}",
       "kind": "head-alias",
       "reason": "Laravel HEAD alias; see corresponding GET identity."
@@ -5331,6 +5366,16 @@
     },
     {
       "id": "HEAD * /api/v1/rest/upload-requests/{id}/submissions",
+      "kind": "head-alias",
+      "reason": "Laravel HEAD alias; see corresponding GET identity."
+    },
+    {
+      "id": "HEAD * /api/v1/rest/vectorizations/{vectorization}",
+      "kind": "head-alias",
+      "reason": "Laravel HEAD alias; see corresponding GET identity."
+    },
+    {
+      "id": "HEAD * /api/v1/rest/vectorizations/{vectorization}/{format}",
       "kind": "head-alias",
       "reason": "Laravel HEAD alias; see corresponding GET identity."
     },
@@ -6205,6 +6250,11 @@
       "reason": "Browser/session, installer or framework implementation interface; not a supported bearer integration operation. Actual middleware remains in the route inventory."
     },
     {
+      "id": "POST * /admin/dam/assets/{asset}/merge/preview",
+      "kind": "internal",
+      "reason": "Browser/session, installer or framework implementation interface; not a supported bearer integration operation. Actual middleware remains in the route inventory."
+    },
+    {
       "id": "POST * /admin/dam/assets/{asset}/merges/{merge}/finalize",
       "kind": "internal",
       "reason": "Browser/session, installer or framework implementation interface; not a supported bearer integration operation. Actual middleware remains in the route inventory."
@@ -6965,6 +7015,16 @@
       "reason": "Supported DAM integration operation."
     },
     {
+      "id": "POST * /api/v1/rest/assets/upload/chunks",
+      "kind": "api",
+      "reason": "Supported DAM integration operation: large files in parts."
+    },
+    {
+      "id": "POST * /api/v1/rest/assets/upload/chunks/{uuid}/complete",
+      "kind": "api",
+      "reason": "Supported DAM integration operation: large files in parts."
+    },
+    {
       "id": "POST * /api/v1/rest/assets/{asset}/attachments/{attachment}/promote",
       "kind": "api",
       "reason": "Supported DAM integration operation."
@@ -7036,6 +7096,11 @@
     },
     {
       "id": "POST * /api/v1/rest/assets/{asset}/stack-instead",
+      "kind": "api",
+      "reason": "Supported DAM integration operation."
+    },
+    {
+      "id": "POST * /api/v1/rest/assets/{asset}/vectorize",
       "kind": "api",
       "reason": "Supported DAM integration operation."
     },
@@ -7215,6 +7280,56 @@
       "reason": "Supported DAM integration operation."
     },
     {
+      "id": "POST * /api/v1/rest/library/tools/create_folder",
+      "kind": "api",
+      "reason": "Supported DAM integration operation: the local mothership launcher's library tools."
+    },
+    {
+      "id": "POST * /api/v1/rest/library/tools/fetch",
+      "kind": "api",
+      "reason": "Supported DAM integration operation: the local mothership launcher's library tools."
+    },
+    {
+      "id": "POST * /api/v1/rest/library/tools/get_asset",
+      "kind": "api",
+      "reason": "Supported DAM integration operation: the local mothership launcher's library tools."
+    },
+    {
+      "id": "POST * /api/v1/rest/library/tools/list_folders",
+      "kind": "api",
+      "reason": "Supported DAM integration operation: the local mothership launcher's library tools."
+    },
+    {
+      "id": "POST * /api/v1/rest/library/tools/list_stack",
+      "kind": "api",
+      "reason": "Supported DAM integration operation: the local mothership launcher's library tools."
+    },
+    {
+      "id": "POST * /api/v1/rest/library/tools/save",
+      "kind": "api",
+      "reason": "Supported DAM integration operation: the local mothership launcher's library tools."
+    },
+    {
+      "id": "POST * /api/v1/rest/library/tools/search",
+      "kind": "api",
+      "reason": "Supported DAM integration operation: the local mothership launcher's library tools."
+    },
+    {
+      "id": "POST * /api/v1/rest/library/tools/update",
+      "kind": "api",
+      "reason": "Supported DAM integration operation: the local mothership launcher's library tools."
+    },
+    {
+      "id": "POST * /api/v1/rest/library/tools/vectorization",
+      "kind": "api",
+      "reason": "Supported DAM integration operation: the local mothership launcher's library tools."
+    },
+    {
+      "id": "POST * /api/v1/rest/library/tools/vectorize",
+      "kind": "api",
+      "reason": "Supported DAM integration operation: the local mothership launcher's library tools."
+    },
+    {
       "id": "POST * /api/v1/rest/locales",
       "kind": "api",
       "reason": "Supported inherited integration API."
@@ -7376,6 +7491,11 @@
     },
     {
       "id": "POST * /api/v1/rest/upload-requests/{id}/reject",
+      "kind": "api",
+      "reason": "Supported DAM integration operation."
+    },
+    {
+      "id": "POST * /api/v1/rest/vectorizations",
       "kind": "api",
       "reason": "Supported DAM integration operation."
     },
@@ -7788,6 +7908,11 @@
       "id": "PUT * /api/v1/rest/assets/edit/{id}",
       "kind": "api",
       "reason": "Supported DAM integration operation."
+    },
+    {
+      "id": "PUT * /api/v1/rest/assets/upload/chunks/{uuid}/{index}",
+      "kind": "api",
+      "reason": "Supported DAM integration operation: large files in parts."
     },
     {
       "id": "PUT * /api/v1/rest/assets/{asset}/attachments/order",

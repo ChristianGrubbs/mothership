@@ -1,5 +1,228 @@
 [
   {
+    "id": "DELETE * /api/v1/rest/assets/upload/chunks/{uuid}",
+    "kind": "api",
+    "reason": "Supported DAM integration operation: large files in parts.",
+    "reviewed": true,
+    "sources": [
+      "packages/Mothership/DAM/src/Http/Controllers/API/Asset/ChunkUploadController.php"
+    ],
+    "operation": {
+      "operationId": "admin.api.dam.assets.chunk_upload.cancel",
+      "summary": "Chunked upload: cancel",
+      "description": "REST twin of the Library's chunked upload (docs/api/chunked-upload.md), as the key's own admin with the upload scope: a file over the single-request limit (about 100 MB through the site's proxy) goes up in parts of chunk_size bytes, and the completed upload is the asset. Cancels an unfinished upload and deletes its parts. A completed upload is left as it is.",
+      "security": [
+        {
+          "integrationBearer": []
+        }
+      ],
+      "x-surface": "integration",
+      "x-permissions": [
+        "api.dam.assets.upload"
+      ],
+      "x-feature-flags": [],
+      "x-evidence": [
+        "packages/Mothership/DAM/src/Http/Controllers/API/Asset/ChunkUploadController.php",
+        "packages/Mothership/DAM/src/Http/Controllers/Asset/ChunkUploadController.php",
+        "packages/Mothership/DAM/src/Services/ChunkUploadService.php"
+      ],
+      "parameters": [
+        {
+          "name": "uuid",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "The upload's status: state (receiving, queued, assembling, completed, failed, cancelled, expired), the part size and count, the indices received, and asset_id once completed.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "code": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "retryable": {
+                    "type": "boolean"
+                  },
+                  "upload": {
+                    "type": "object",
+                    "properties": {
+                      "uuid": {
+                        "type": "string"
+                      },
+                      "state": {
+                        "type": "string"
+                      },
+                      "expected_bytes": {
+                        "type": "integer"
+                      },
+                      "received_bytes": {
+                        "type": "integer"
+                      },
+                      "finalization_bytes": {
+                        "type": "integer"
+                      },
+                      "chunk_size": {
+                        "type": "integer"
+                      },
+                      "chunk_count": {
+                        "type": "integer"
+                      },
+                      "received_indices": {
+                        "type": "array",
+                        "items": {}
+                      },
+                      "asset_id": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "asset_file_id": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "failure_code": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "failure_reason": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "expires_at": {
+                        "type": "string"
+                      },
+                      "duplicate": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "similar": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "published_note": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "file_name": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              "example": {
+                "success": true,
+                "code": null,
+                "message": "Upload cancelled.",
+                "retryable": false,
+                "upload": {
+                  "uuid": "5f0c8a5e-2b7d-4c55-9a51-4c1f1d6d2f10",
+                  "state": "cancelled",
+                  "expected_bytes": 104857600,
+                  "received_bytes": 33554432,
+                  "finalization_bytes": 0,
+                  "chunk_size": 33554432,
+                  "chunk_count": 4,
+                  "received_indices": [],
+                  "asset_id": null,
+                  "asset_file_id": null,
+                  "failure_code": null,
+                  "failure_reason": null,
+                  "expires_at": "2026-11-28T12:00:00.000000Z",
+                  "duplicate": null,
+                  "similar": null,
+                  "published_note": null,
+                  "file_name": null
+                }
+              }
+            }
+          }
+        },
+        "401": {
+          "description": "Missing or invalid bearer authentication (integration routes).",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        },
+        "403": {
+          "description": "The key lacks this tool's scope, or the account may not do this.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "This action is unauthorized"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  {
     "id": "DELETE * /api/v1/rest/assets/{asset}/files/{file}",
     "kind": "api",
     "reason": "Supported DAM integration operation.",
@@ -4961,6 +5184,260 @@
     }
   },
   {
+    "id": "GET * /api/v1/rest/assets/upload/chunks/{uuid}",
+    "kind": "api",
+    "reason": "Supported DAM integration operation: large files in parts.",
+    "reviewed": true,
+    "sources": [
+      "packages/Mothership/DAM/src/Http/Controllers/API/Asset/ChunkUploadController.php"
+    ],
+    "operation": {
+      "operationId": "admin.api.dam.assets.chunk_upload.status",
+      "summary": "Chunked upload: status",
+      "description": "REST twin of the Library's chunked upload (docs/api/chunked-upload.md), as the key's own admin with the upload scope: a file over the single-request limit (about 100 MB through the site's proxy) goes up in parts of chunk_size bytes, and the completed upload is the asset. The upload's state and the part indices received, for resuming and for polling after complete until state is completed (asset_id) or failed (failure_code, failure_reason).",
+      "security": [
+        {
+          "integrationBearer": []
+        }
+      ],
+      "x-surface": "integration",
+      "x-permissions": [
+        "api.dam.assets.upload"
+      ],
+      "x-feature-flags": [],
+      "x-evidence": [
+        "packages/Mothership/DAM/src/Http/Controllers/API/Asset/ChunkUploadController.php",
+        "packages/Mothership/DAM/src/Http/Controllers/Asset/ChunkUploadController.php",
+        "packages/Mothership/DAM/src/Services/ChunkUploadService.php"
+      ],
+      "parameters": [
+        {
+          "name": "uuid",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "The upload's status: state (receiving, queued, assembling, completed, failed, cancelled, expired), the part size and count, the indices received, and asset_id once completed.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "code": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "retryable": {
+                    "type": "boolean"
+                  },
+                  "upload": {
+                    "type": "object",
+                    "properties": {
+                      "uuid": {
+                        "type": "string"
+                      },
+                      "state": {
+                        "type": "string"
+                      },
+                      "expected_bytes": {
+                        "type": "integer"
+                      },
+                      "received_bytes": {
+                        "type": "integer"
+                      },
+                      "finalization_bytes": {
+                        "type": "integer"
+                      },
+                      "chunk_size": {
+                        "type": "integer"
+                      },
+                      "chunk_count": {
+                        "type": "integer"
+                      },
+                      "received_indices": {
+                        "type": "array",
+                        "items": {}
+                      },
+                      "asset_id": {
+                        "type": "integer"
+                      },
+                      "asset_file_id": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "failure_code": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "failure_reason": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "expires_at": {
+                        "type": "string"
+                      },
+                      "duplicate": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "similar": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "published_note": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "file_name": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              },
+              "example": {
+                "success": true,
+                "code": null,
+                "message": "Upload status retrieved.",
+                "retryable": false,
+                "upload": {
+                  "uuid": "5f0c8a5e-2b7d-4c55-9a51-4c1f1d6d2f10",
+                  "state": "completed",
+                  "expected_bytes": 104857600,
+                  "received_bytes": 33554432,
+                  "finalization_bytes": 0,
+                  "chunk_size": 33554432,
+                  "chunk_count": 4,
+                  "received_indices": [],
+                  "asset_id": 41,
+                  "asset_file_id": null,
+                  "failure_code": null,
+                  "failure_reason": null,
+                  "expires_at": "2026-11-28T12:00:00.000000Z",
+                  "duplicate": null,
+                  "similar": null,
+                  "published_note": null,
+                  "file_name": "film.mov"
+                }
+              }
+            }
+          }
+        },
+        "401": {
+          "description": "Missing or invalid bearer authentication (integration routes).",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        },
+        "403": {
+          "description": "The key lacks this tool's scope, or the account may not do this.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "This action is unauthorized"
+              }
+            }
+          }
+        },
+        "404": {
+          "description": "No such upload.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "retryable": {
+                    "type": "boolean"
+                  },
+                  "upload": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              },
+              "example": {
+                "success": false,
+                "code": "upload_not_found",
+                "message": "The upload was not found.",
+                "retryable": false,
+                "upload": null
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  {
     "id": "GET * /api/v1/rest/assets/{asset}/attachments/{attachment}/revisions",
     "kind": "api",
     "reason": "Supported DAM integration operation.",
@@ -6302,7 +6779,7 @@
     "operation": {
       "operationId": "admin.api.dam.assets.merges.preview",
       "summary": "Merge: preview",
-      "description": "Preview merging sources[] (1-50 asset ids, not the destination) into this asset without writing anything: the files each source links (proxies and thumbnails stay on the source), where each tag, property and field comes from (the destination's value wins; union_tags, default true, adds the sources' tags), who gains or loses sight of each source's files, its active share links and incoming relationships (an edge from an asset the caller cannot open is counted, not named). blocked names a refusal the merge would get: 409 nested, or 403 widening without sharing authority on that source. Every participant needs edit rights; a missing, hidden, trashed or merged one answers 404. See the DAM API details article for errors and lifecycle behavior.",
+      "description": "Preview merging sources[] (one or more distinct asset IDs, excluding the destination) into this asset without writing anything: the files each source links (proxies and thumbnails stay on the source), where each tag, property and field comes from (the destination's value wins; union_tags, default true, adds the sources' tags), who gains or loses sight of each source's files, its active share links and incoming relationships (an edge from an asset the caller cannot open is counted, not named). blocked names a refusal the merge would get: 409 nested, or 403 widening without sharing authority on that source. Every participant needs edit rights; a missing, hidden, trashed or merged one answers 404. See the DAM API details article for errors and lifecycle behavior.",
       "security": [
         {
           "integrationBearer": []
@@ -6332,7 +6809,7 @@
           "schema": {
             "type": "integer"
           },
-          "description": "Repeat once per source asset id (1-50, not the destination)."
+          "description": "Repeat once per source asset id (excluding the destination)."
         },
         {
           "name": "union_tags",
@@ -6346,7 +6823,7 @@
       ],
       "responses": {
         "200": {
-          "description": "Preview merging sources[] (1-50 asset ids, not the destination) into this asset without writing anything: the files each source links (proxies and thumbnails stay on the source), where each tag, property and field comes from (the destination's value wins; union_tags, default true, adds the sources' tags), who gains or loses sight of each source's files, its active share links and incoming relationships (an edge from an asset the caller cannot open is counted, not named). blocked names a refusal the merge would get: 409 nested, or 403 widening without sharing authority on that source. Every participant needs edit rights; a missing, hidden, trashed or merged one answers 404.",
+          "description": "Preview merging sources[] (one or more distinct asset IDs, excluding the destination) into this asset without writing anything: the files each source links (proxies and thumbnails stay on the source), where each tag, property and field comes from (the destination's value wins; union_tags, default true, adds the sources' tags), who gains or loses sight of each source's files, its active share links and incoming relationships (an edge from an asset the caller cannot open is counted, not named). blocked names a refusal the merge would get: 409 nested, or 403 widening without sharing authority on that source. Every participant needs edit rights; a missing, hidden, trashed or merged one answers 404.",
           "content": {
             "application/json": {
               "schema": {
@@ -14319,6 +14796,365 @@
     }
   },
   {
+    "id": "GET * /api/v1/rest/library/favorites",
+    "kind": "api",
+    "reason": "Supported DAM integration operation.",
+    "reviewed": true,
+    "sources": [
+      "packages/Mothership/DAM/src/Http/Controllers/API/Asset/LibraryController.php",
+      "packages/Mothership/DAM/src/Services/Organization/SharedFavorites.php"
+    ],
+    "operation": {
+      "operationId": "admin.api.dam.library.favorites",
+      "summary": "Library: another admin's favorites",
+      "description": "List another admin's favorites (admin_id) for an API key the server names as their reader. Two locks: the key holds api.dam.library.favorites (an all-permissions key holds every scope), and the server setting MOTHERSHIP_FAVORITES_READERS lists the pair key's admin:admin_id. Anything else answers 403 {\"error\": \"This action is unauthorized\"}, whoever admin_id is. Takes the Library listing's filters and sorts (page, per_page 1\u2013250, sort_by, sort_order, search, media_type, scope/directory_id/include_subfolders, include_unavailable, the filter_* drawer filters, filter_prop_<name>, filter_labels[] with filter_labels_mode, filter_orientation); label_id, section_id and filter_favorites are refused with 422, even when empty. Access stays the key's admin's: every list and count includes only files that admin may list now, so a favorite they cannot open is neither listed nor counted. meta.organization is {\"type\": \"favorites\", \"admin_id\": <admin_id>}. The key's own favorites stay on library/assets with filter_favorites. See docs/ops/shared-favorites.md.",
+      "security": [
+        {
+          "integrationBearer": []
+        }
+      ],
+      "x-surface": "integration",
+      "x-permissions": [
+        "api.dam.library.favorites"
+      ],
+      "x-feature-flags": [],
+      "x-evidence": [
+        "packages/Mothership/DAM/src/Http/Controllers/API/Asset/LibraryController.php",
+        "packages/Mothership/DAM/src/Services/Organization/SharedFavorites.php"
+      ],
+      "parameters": [
+        {
+          "name": "admin_id",
+          "in": "query",
+          "required": true,
+          "schema": {
+            "type": "integer"
+          },
+          "description": "The admin whose favorites to list; must be the owner in a reader:owner pair naming the key's admin."
+        },
+        {
+          "name": "page",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer"
+          },
+          "description": ""
+        },
+        {
+          "name": "per_page",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer"
+          },
+          "description": "1\u2013250, default 50."
+        },
+        {
+          "name": "sort_by",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          },
+          "description": ""
+        },
+        {
+          "name": "sort_order",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          },
+          "description": "asc or desc"
+        },
+        {
+          "name": "search",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          },
+          "description": ""
+        },
+        {
+          "name": "media_type",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          },
+          "description": ""
+        },
+        {
+          "name": "filter_labels[]",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "integer"
+          },
+          "description": ""
+        },
+        {
+          "name": "filter_labels_mode",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          },
+          "description": "all (default) or any"
+        },
+        {
+          "name": "filter_orientation",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string"
+          },
+          "description": "landscape, portrait or square"
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "A page of the owner's favorites that the key's admin may list.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "data": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "integer"
+                        },
+                        "file_name": {
+                          "type": "string"
+                        },
+                        "display_name": {
+                          "type": "string"
+                        },
+                        "file_type": {
+                          "type": "string"
+                        },
+                        "extension": {
+                          "type": "string"
+                        },
+                        "mime_type": {
+                          "type": "string"
+                        },
+                        "file_size": {
+                          "type": "integer"
+                        },
+                        "orientation": {
+                          "type": "string"
+                        },
+                        "created_at": {
+                          "type": "string"
+                        },
+                        "updated_at": {
+                          "type": "string"
+                        },
+                        "member_position": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  },
+                  "meta": {
+                    "type": "object",
+                    "properties": {
+                      "total": {
+                        "type": "integer"
+                      },
+                      "current_page": {
+                        "type": "integer"
+                      },
+                      "last_page": {
+                        "type": "integer"
+                      },
+                      "per_page": {
+                        "type": "integer"
+                      },
+                      "sort": {
+                        "type": "string"
+                      },
+                      "organization": {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string"
+                          },
+                          "admin_id": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "example": {
+                "success": true,
+                "data": [
+                  {
+                    "id": 1,
+                    "file_name": "example.png",
+                    "display_name": "example",
+                    "file_type": "image",
+                    "extension": "png",
+                    "mime_type": "image/png",
+                    "file_size": 1234,
+                    "orientation": "landscape",
+                    "created_at": "2026-10-07T12:00:00+00:00",
+                    "updated_at": "2026-10-07T12:00:00+00:00",
+                    "member_position": null
+                  }
+                ],
+                "meta": {
+                  "total": 1,
+                  "current_page": 1,
+                  "last_page": 1,
+                  "per_page": 50,
+                  "sort": "created_at:desc",
+                  "organization": {
+                    "type": "favorites",
+                    "admin_id": 4
+                  }
+                }
+              }
+            }
+          }
+        },
+        "401": {
+          "description": "Missing or invalid bearer authentication (integration routes).",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        },
+        "403": {
+          "description": "The key lacks api.dam.library.favorites (checked first), or, once admin_id is valid, the server does not list the key's admin as admin_id's reader or the listing's viewer is not the key's admin.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "error": "This action is unauthorized"
+              }
+            }
+          }
+        },
+        "404": {
+          "description": "A folder named by directory_id with scope=directory, or a label named in filter_labels[], that does not exist or that the key's admin cannot see.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "admin_id missing or not a positive integer (checked before the reader pair), or, for a listed reader, label_id, section_id or filter_favorites present (even empty) or another parameter invalid.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  {
     "id": "GET * /api/v1/rest/linked-resource/{id}",
     "kind": "api",
     "reason": "Supported DAM integration operation.",
@@ -19591,6 +20427,445 @@
     }
   },
   {
+    "id": "GET * /api/v1/rest/vectorizations/{vectorization}",
+    "kind": "api",
+    "reason": "Supported DAM integration operation.",
+    "reviewed": true,
+    "sources": [
+      "packages/Mothership/DAM/src/Http/Controllers/API/Asset/VectorizationController.php"
+    ],
+    "operation": {
+      "operationId": "admin.api.dam.vectorizations.show",
+      "summary": "Vectorization: show",
+      "description": "Read a conversion the key's admin started; the admin still needs the Image Vectorization tool (403 otherwise), but not a connected provider (anyone else's, a missing id and one whose source asset can no longer be opened answer 404): status (queued, processing, completed or failed), kind (asset or one_off), error_code and message when it failed, formats and downloads once completed, and for a filed conversion the output asset_id and file_id. See the DAM API details article for errors and lifecycle behavior.",
+      "security": [
+        {
+          "integrationBearer": []
+        }
+      ],
+      "x-surface": "integration",
+      "x-permissions": [
+        "api.dam.vectorizations.show"
+      ],
+      "x-feature-flags": [],
+      "x-evidence": [
+        "packages/Mothership/DAM/src/Http/Controllers/API/Asset/VectorizationController.php"
+      ],
+      "parameters": [
+        {
+          "name": "vectorization",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Read a conversion the key's admin started; the admin still needs the Image Vectorization tool (403 otherwise), but not a connected provider (anyone else's, a missing id and one whose source asset can no longer be opened answer 404): status (queued, processing, completed or failed), kind (asset or one_off), error_code and message when it failed, formats and downloads once completed, and for a filed conversion the output asset_id and file_id.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "data": {
+                    "type": "object",
+                    "properties": {
+                      "vectorization": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string"
+                          },
+                          "format": {
+                            "type": "string"
+                          },
+                          "source_asset_id": {
+                            "type": "integer"
+                          },
+                          "charged": {
+                            "type": "boolean"
+                          },
+                          "error_code": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "message": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "formats": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "output": {
+                            "type": "object",
+                            "properties": {
+                              "asset_id": {
+                                "type": "integer"
+                              },
+                              "file_id": {
+                                "type": "integer"
+                              }
+                            }
+                          },
+                          "created_at": {
+                            "type": "string"
+                          },
+                          "updated_at": {
+                            "type": "string"
+                          },
+                          "downloads": {
+                            "type": "object",
+                            "properties": {
+                              "svg": {
+                                "type": "string"
+                              },
+                              "pdf": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "example": {
+                "success": true,
+                "data": {
+                  "vectorization": {
+                    "id": "6f1c2d3e-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+                    "status": "completed",
+                    "kind": "asset",
+                    "format": "svg",
+                    "source_asset_id": 1,
+                    "charged": false,
+                    "error_code": null,
+                    "message": null,
+                    "formats": [
+                      "svg",
+                      "pdf"
+                    ],
+                    "output": {
+                      "asset_id": 1,
+                      "file_id": 9
+                    },
+                    "created_at": "2026-11-21T12:00:00+00:00",
+                    "updated_at": "2026-11-21T12:00:00+00:00",
+                    "downloads": {
+                      "svg": "/api/v1/rest/vectorizations/6f1c2d3e-4a5b-4c6d-8e7f-9a0b1c2d3e4f/svg",
+                      "pdf": "/api/v1/rest/vectorizations/6f1c2d3e-4a5b-4c6d-8e7f-9a0b1c2d3e4f/pdf"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "401": {
+          "description": "Missing or invalid bearer authentication (integration routes).",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        },
+        "403": {
+          "description": "API permission, target access, or signature check failed.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        },
+        "404": {
+          "description": "Requested record or stored file does not exist.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        },
+        "503": {
+          "description": "Image Vectorization is not connected.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "GET * /api/v1/rest/vectorizations/{vectorization}/{format}",
+    "kind": "api",
+    "reason": "Supported DAM integration operation.",
+    "reviewed": true,
+    "sources": [
+      "packages/Mothership/DAM/src/Http/Controllers/API/Asset/VectorizationController.php"
+    ],
+    "operation": {
+      "operationId": "admin.api.dam.vectorizations.file",
+      "summary": "Vectorization: file",
+      "description": "Download one completed result (svg or pdf) of a conversion the key's admin started, private and no-store, with a sandbox Content-Security-Policy. The admin still needs the Image Vectorization tool (403 otherwise). A conversion that is not completed answers 404, as does anyone else's. See the DAM API details article for errors and lifecycle behavior.",
+      "security": [
+        {
+          "integrationBearer": []
+        }
+      ],
+      "x-surface": "integration",
+      "x-permissions": [
+        "api.dam.vectorizations.show"
+      ],
+      "x-feature-flags": [],
+      "x-evidence": [
+        "packages/Mothership/DAM/src/Http/Controllers/API/Asset/VectorizationController.php"
+      ],
+      "parameters": [
+        {
+          "name": "vectorization",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "format",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "enum": [
+              "svg",
+              "pdf"
+            ]
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Result bytes as an attachment; image/svg+xml or application/pdf.",
+          "content": {
+            "image/svg+xml": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              },
+              "example": "file bytes"
+            },
+            "application/pdf": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              },
+              "example": "file bytes"
+            }
+          }
+        },
+        "401": {
+          "description": "Missing or invalid bearer authentication (integration routes).",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        },
+        "403": {
+          "description": "API permission, target access, or signature check failed.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        },
+        "404": {
+          "description": "Requested record or stored file does not exist.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  {
     "id": "PATCH * /api/v1/rest/assets/{asset}/attachments/{attachment}",
     "kind": "api",
     "reason": "Supported DAM integration operation.",
@@ -21444,6 +22719,926 @@
             "example": {
               "asset_id": 1,
               "file": "binary file"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "POST * /api/v1/rest/assets/upload/chunks",
+    "kind": "api",
+    "reason": "Supported DAM integration operation: large files in parts.",
+    "reviewed": true,
+    "sources": [
+      "packages/Mothership/DAM/src/Http/Controllers/API/Asset/ChunkUploadController.php"
+    ],
+    "operation": {
+      "operationId": "admin.api.dam.assets.chunk_upload.initialize",
+      "summary": "Chunked upload: initialize",
+      "description": "REST twin of the Library's chunked upload (docs/api/chunked-upload.md), as the key's own admin with the upload scope: a file over the single-request limit (about 100 MB through the site's proxy) goes up in parts of chunk_size bytes, and the completed upload is the asset. Opens an upload into directory_id for one file, or resumes it: the same session_uuid, name, size, last_modified and fingerprint (the file's sha256 is recommended) answer the same upload with the parts already received. Without session_uuid a new upload session is opened. create_only always makes a new asset instead of a new version of a same-name file.",
+      "security": [
+        {
+          "integrationBearer": []
+        }
+      ],
+      "x-surface": "integration",
+      "x-permissions": [
+        "api.dam.assets.upload"
+      ],
+      "x-feature-flags": [],
+      "x-evidence": [
+        "packages/Mothership/DAM/src/Http/Controllers/API/Asset/ChunkUploadController.php",
+        "packages/Mothership/DAM/src/Http/Controllers/Asset/ChunkUploadController.php",
+        "packages/Mothership/DAM/src/Services/ChunkUploadService.php"
+      ],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "The upload's status: state (receiving, queued, assembling, completed, failed, cancelled, expired), the part size and count, the indices received, and asset_id once completed.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "code": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "retryable": {
+                    "type": "boolean"
+                  },
+                  "upload": {
+                    "type": "object",
+                    "properties": {
+                      "uuid": {
+                        "type": "string"
+                      },
+                      "state": {
+                        "type": "string"
+                      },
+                      "expected_bytes": {
+                        "type": "integer"
+                      },
+                      "received_bytes": {
+                        "type": "integer"
+                      },
+                      "finalization_bytes": {
+                        "type": "integer"
+                      },
+                      "chunk_size": {
+                        "type": "integer"
+                      },
+                      "chunk_count": {
+                        "type": "integer"
+                      },
+                      "received_indices": {
+                        "type": "array",
+                        "items": {
+                          "type": "integer"
+                        }
+                      },
+                      "asset_id": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "asset_file_id": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "failure_code": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "failure_reason": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "expires_at": {
+                        "type": "string"
+                      },
+                      "duplicate": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "similar": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "published_note": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "file_name": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              "example": {
+                "success": true,
+                "code": null,
+                "message": "Upload resumed.",
+                "retryable": false,
+                "upload": {
+                  "uuid": "5f0c8a5e-2b7d-4c55-9a51-4c1f1d6d2f10",
+                  "state": "receiving",
+                  "expected_bytes": 104857600,
+                  "received_bytes": 33554432,
+                  "finalization_bytes": 0,
+                  "chunk_size": 33554432,
+                  "chunk_count": 4,
+                  "received_indices": [
+                    0
+                  ],
+                  "asset_id": null,
+                  "asset_file_id": null,
+                  "failure_code": null,
+                  "failure_reason": null,
+                  "expires_at": "2026-11-28T12:00:00.000000Z",
+                  "duplicate": null,
+                  "similar": null,
+                  "published_note": null,
+                  "file_name": null
+                }
+              }
+            }
+          }
+        },
+        "201": {
+          "description": "The upload's status: state (receiving, queued, assembling, completed, failed, cancelled, expired), the part size and count, the indices received, and asset_id once completed.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "code": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "retryable": {
+                    "type": "boolean"
+                  },
+                  "upload": {
+                    "type": "object",
+                    "properties": {
+                      "uuid": {
+                        "type": "string"
+                      },
+                      "state": {
+                        "type": "string"
+                      },
+                      "expected_bytes": {
+                        "type": "integer"
+                      },
+                      "received_bytes": {
+                        "type": "integer"
+                      },
+                      "finalization_bytes": {
+                        "type": "integer"
+                      },
+                      "chunk_size": {
+                        "type": "integer"
+                      },
+                      "chunk_count": {
+                        "type": "integer"
+                      },
+                      "received_indices": {
+                        "type": "array",
+                        "items": {
+                          "type": "integer"
+                        }
+                      },
+                      "asset_id": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "asset_file_id": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "failure_code": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "failure_reason": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "expires_at": {
+                        "type": "string"
+                      },
+                      "duplicate": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "similar": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "published_note": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "file_name": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              "example": {
+                "success": true,
+                "code": null,
+                "message": "Upload initialized.",
+                "retryable": false,
+                "upload": {
+                  "uuid": "5f0c8a5e-2b7d-4c55-9a51-4c1f1d6d2f10",
+                  "state": "receiving",
+                  "expected_bytes": 104857600,
+                  "received_bytes": 33554432,
+                  "finalization_bytes": 0,
+                  "chunk_size": 33554432,
+                  "chunk_count": 4,
+                  "received_indices": [
+                    0
+                  ],
+                  "asset_id": null,
+                  "asset_file_id": null,
+                  "failure_code": null,
+                  "failure_reason": null,
+                  "expires_at": "2026-11-28T12:00:00.000000Z",
+                  "duplicate": null,
+                  "similar": null,
+                  "published_note": null,
+                  "file_name": null
+                }
+              }
+            }
+          }
+        },
+        "401": {
+          "description": "Missing or invalid bearer authentication (integration routes).",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        },
+        "403": {
+          "description": "The key lacks this tool's scope, or the account may not do this.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "This action is unauthorized"
+              }
+            }
+          }
+        },
+        "409": {
+          "description": "The session_uuid is another account's or another folder's, or the file changed (source_mismatch).",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "retryable": {
+                    "type": "boolean"
+                  },
+                  "upload": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              },
+              "example": {
+                "success": false,
+                "code": "destination_mismatch",
+                "message": "The session_uuid belongs to another upload destination.",
+                "retryable": false,
+                "upload": null
+              }
+            }
+          }
+        },
+        "413": {
+          "description": "Larger than the upload limit (20 GiB by default).",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "retryable": {
+                    "type": "boolean"
+                  },
+                  "upload": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              },
+              "example": {
+                "success": false,
+                "code": "file_too_large",
+                "message": "The file exceeds the upload limit.",
+                "retryable": false,
+                "upload": null
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "A field is invalid.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "retryable": {
+                    "type": "boolean"
+                  },
+                  "upload": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              },
+              "example": {
+                "success": false,
+                "code": "invalid_upload_name",
+                "message": "The upload filename is invalid.",
+                "retryable": false,
+                "upload": null
+              }
+            }
+          }
+        }
+      },
+      "requestBody": {
+        "required": true,
+        "description": "JSON request",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "session_uuid": {
+                  "type": "string"
+                },
+                "directory_id": {
+                  "type": "integer"
+                },
+                "original_name": {
+                  "type": "string"
+                },
+                "mime_type": {
+                  "type": "string"
+                },
+                "size": {
+                  "type": "integer"
+                },
+                "last_modified": {
+                  "type": "integer"
+                },
+                "fingerprint": {
+                  "type": "string"
+                },
+                "create_only": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "directory_id",
+                "original_name",
+                "size",
+                "last_modified",
+                "fingerprint"
+              ]
+            },
+            "example": {
+              "session_uuid": "9c7d8f0e-1f5b-4a3c-8e2d-6b1a0c9d7e54",
+              "directory_id": 12,
+              "original_name": "film.mov",
+              "mime_type": "video/quicktime",
+              "size": 104857600,
+              "last_modified": 1795600000000,
+              "fingerprint": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+              "create_only": false
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "POST * /api/v1/rest/assets/upload/chunks/{uuid}/complete",
+    "kind": "api",
+    "reason": "Supported DAM integration operation: large files in parts.",
+    "reviewed": true,
+    "sources": [
+      "packages/Mothership/DAM/src/Http/Controllers/API/Asset/ChunkUploadController.php"
+    ],
+    "operation": {
+      "operationId": "admin.api.dam.assets.chunk_upload.complete",
+      "summary": "Chunked upload: complete",
+      "description": "REST twin of the Library's chunked upload (docs/api/chunked-upload.md), as the key's own admin with the upload scope: a file over the single-request limit (about 100 MB through the site's proxy) goes up in parts of chunk_size bytes, and the completed upload is the asset. Queues assembly once every part is received: answers 202 (queued) and the finalize job assembles, checks and publishes the file; poll status until completed. Asking again is harmless.",
+      "security": [
+        {
+          "integrationBearer": []
+        }
+      ],
+      "x-surface": "integration",
+      "x-permissions": [
+        "api.dam.assets.upload"
+      ],
+      "x-feature-flags": [],
+      "x-evidence": [
+        "packages/Mothership/DAM/src/Http/Controllers/API/Asset/ChunkUploadController.php",
+        "packages/Mothership/DAM/src/Http/Controllers/Asset/ChunkUploadController.php",
+        "packages/Mothership/DAM/src/Services/ChunkUploadService.php"
+      ],
+      "parameters": [
+        {
+          "name": "uuid",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "The upload's status: state (receiving, queued, assembling, completed, failed, cancelled, expired), the part size and count, the indices received, and asset_id once completed.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "code": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "retryable": {
+                    "type": "boolean"
+                  },
+                  "upload": {
+                    "type": "object",
+                    "properties": {
+                      "uuid": {
+                        "type": "string"
+                      },
+                      "state": {
+                        "type": "string"
+                      },
+                      "expected_bytes": {
+                        "type": "integer"
+                      },
+                      "received_bytes": {
+                        "type": "integer"
+                      },
+                      "finalization_bytes": {
+                        "type": "integer"
+                      },
+                      "chunk_size": {
+                        "type": "integer"
+                      },
+                      "chunk_count": {
+                        "type": "integer"
+                      },
+                      "received_indices": {
+                        "type": "array",
+                        "items": {
+                          "type": "integer"
+                        }
+                      },
+                      "asset_id": {
+                        "type": "integer"
+                      },
+                      "asset_file_id": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "failure_code": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "failure_reason": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "expires_at": {
+                        "type": "string"
+                      },
+                      "duplicate": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "similar": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "published_note": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "file_name": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              "example": {
+                "success": true,
+                "code": null,
+                "message": "Upload completion accepted.",
+                "retryable": false,
+                "upload": {
+                  "uuid": "5f0c8a5e-2b7d-4c55-9a51-4c1f1d6d2f10",
+                  "state": "completed",
+                  "expected_bytes": 104857600,
+                  "received_bytes": 33554432,
+                  "finalization_bytes": 0,
+                  "chunk_size": 33554432,
+                  "chunk_count": 4,
+                  "received_indices": [
+                    0
+                  ],
+                  "asset_id": 41,
+                  "asset_file_id": null,
+                  "failure_code": null,
+                  "failure_reason": null,
+                  "expires_at": "2026-11-28T12:00:00.000000Z",
+                  "duplicate": null,
+                  "similar": null,
+                  "published_note": null,
+                  "file_name": null
+                }
+              }
+            }
+          }
+        },
+        "202": {
+          "description": "The upload's status: state (receiving, queued, assembling, completed, failed, cancelled, expired), the part size and count, the indices received, and asset_id once completed.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "code": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "retryable": {
+                    "type": "boolean"
+                  },
+                  "upload": {
+                    "type": "object",
+                    "properties": {
+                      "uuid": {
+                        "type": "string"
+                      },
+                      "state": {
+                        "type": "string"
+                      },
+                      "expected_bytes": {
+                        "type": "integer"
+                      },
+                      "received_bytes": {
+                        "type": "integer"
+                      },
+                      "finalization_bytes": {
+                        "type": "integer"
+                      },
+                      "chunk_size": {
+                        "type": "integer"
+                      },
+                      "chunk_count": {
+                        "type": "integer"
+                      },
+                      "received_indices": {
+                        "type": "array",
+                        "items": {
+                          "type": "integer"
+                        }
+                      },
+                      "asset_id": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "asset_file_id": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "failure_code": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "failure_reason": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "expires_at": {
+                        "type": "string"
+                      },
+                      "duplicate": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "similar": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "published_note": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "file_name": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              "example": {
+                "success": true,
+                "code": null,
+                "message": "Upload completion accepted.",
+                "retryable": false,
+                "upload": {
+                  "uuid": "5f0c8a5e-2b7d-4c55-9a51-4c1f1d6d2f10",
+                  "state": "queued",
+                  "expected_bytes": 104857600,
+                  "received_bytes": 104857600,
+                  "finalization_bytes": 0,
+                  "chunk_size": 33554432,
+                  "chunk_count": 4,
+                  "received_indices": [
+                    0,
+                    1,
+                    2,
+                    3
+                  ],
+                  "asset_id": null,
+                  "asset_file_id": null,
+                  "failure_code": null,
+                  "failure_reason": null,
+                  "expires_at": "2026-11-28T12:00:00.000000Z",
+                  "duplicate": null,
+                  "similar": null,
+                  "published_note": null,
+                  "file_name": null
+                }
+              }
+            }
+          }
+        },
+        "401": {
+          "description": "Missing or invalid bearer authentication (integration routes).",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        },
+        "403": {
+          "description": "The key lacks this tool's scope, or the account may not do this.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "This action is unauthorized"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "A part is missing.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "retryable": {
+                    "type": "boolean"
+                  },
+                  "upload": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              },
+              "example": {
+                "success": false,
+                "code": "upload_incomplete",
+                "message": "Not all chunks have been received.",
+                "retryable": false,
+                "upload": null
+              }
             }
           }
         }
@@ -25281,6 +27476,378 @@
             "example": {
               "target_id": 1,
               "role": "other"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "POST * /api/v1/rest/assets/{asset}/vectorize",
+    "kind": "api",
+    "reason": "Supported DAM integration operation.",
+    "reviewed": true,
+    "sources": [
+      "packages/Mothership/DAM/src/Http/Controllers/API/Asset/VectorizationController.php"
+    ],
+    "operation": {
+      "operationId": "admin.api.dam.assets.vectorize",
+      "summary": "Vectorization: storeForAsset",
+      "description": "Convert an accessible raster asset (png, jpg, jpeg, webp, bmp, gif, tif or tiff original, at most 20 MiB and 33,554,432 pixels) to SVG and PDF through Image Vectorization, and file the chosen format back onto the asset as an output file with a vectorize rendition. Needs the key's admin to have the Image Vectorization tool and edit and files permission on the asset. request_id (a UUID; one is made when omitted) replays: the same id with the same image returns the same conversion, a different image answers 409. Accounts on the unlimited list are never charged; other accounts spend one allowance credit and answer 403 when none is left. Answers 202 with the queued conversion; poll the show route. 503 while the provider is not connected. See the DAM API details article for errors and lifecycle behavior.",
+      "security": [
+        {
+          "integrationBearer": []
+        }
+      ],
+      "x-surface": "integration",
+      "x-permissions": [
+        "api.dam.vectorizations.create"
+      ],
+      "x-feature-flags": [],
+      "x-evidence": [
+        "packages/Mothership/DAM/src/Http/Controllers/API/Asset/VectorizationController.php"
+      ],
+      "parameters": [
+        {
+          "name": "asset",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer"
+          }
+        }
+      ],
+      "responses": {
+        "202": {
+          "description": "Convert an accessible raster asset (png, jpg, jpeg, webp, bmp, gif, tif or tiff original, at most 20 MiB and 33,554,432 pixels) to SVG and PDF through Image Vectorization, and file the chosen format back onto the asset as an output file with a vectorize rendition. Needs the key's admin to have the Image Vectorization tool and edit and files permission on the asset. request_id (a UUID; one is made when omitted) replays: the same id with the same image returns the same conversion, a different image answers 409. Accounts on the unlimited list are never charged; other accounts spend one allowance credit and answer 403 when none is left. Answers 202 with the queued conversion; poll the show route. 503 while the provider is not connected.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "data": {
+                    "type": "object",
+                    "properties": {
+                      "vectorization": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string"
+                          },
+                          "format": {
+                            "type": "string"
+                          },
+                          "source_asset_id": {
+                            "type": "integer"
+                          },
+                          "charged": {
+                            "type": "boolean"
+                          },
+                          "error_code": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "message": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "formats": {
+                            "type": "array",
+                            "items": {}
+                          },
+                          "output": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "created_at": {
+                            "type": "string"
+                          },
+                          "updated_at": {
+                            "type": "string"
+                          },
+                          "downloads": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "example": {
+                "success": true,
+                "data": {
+                  "vectorization": {
+                    "id": "6f1c2d3e-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+                    "status": "queued",
+                    "kind": "asset",
+                    "format": "svg",
+                    "source_asset_id": 1,
+                    "charged": false,
+                    "error_code": null,
+                    "message": null,
+                    "formats": [],
+                    "output": null,
+                    "created_at": "2026-11-21T12:00:00+00:00",
+                    "updated_at": "2026-11-21T12:00:00+00:00",
+                    "downloads": null
+                  }
+                }
+              }
+            }
+          }
+        },
+        "401": {
+          "description": "Missing or invalid bearer authentication (integration routes).",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        },
+        "403": {
+          "description": "API permission, target access, or signature check failed.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        },
+        "404": {
+          "description": "Requested record or stored file does not exist.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation failed; upload/deletion may instead return the operation-specific errors/analysis described above.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        },
+        "503": {
+          "description": "Image Vectorization is not connected.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        },
+        "409": {
+          "description": "The request_id was already used with a different image.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        },
+        "429": {
+          "description": "More than 10 conversion requests in a minute.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        }
+      },
+      "requestBody": {
+        "required": true,
+        "description": "Convert an accessible raster asset (png, jpg, jpeg, webp, bmp, gif, tif or tiff original, at most 20 MiB and 33,554,432 pixels) to SVG and PDF through Image Vectorization, and file the chosen format back onto the asset as an output file with a vectorize rendition. Needs the key's admin to have the Image Vectorization tool and edit and files permission on the asset. request_id (a UUID; one is made when omitted) replays: the same id with the same image returns the same conversion, a different image answers 409. Accounts on the unlimited list are never charged; other accounts spend one allowance credit and answer 403 when none is left. Answers 202 with the queued conversion; poll the show route. 503 while the provider is not connected.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "format": {
+                  "type": "string"
+                },
+                "request_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "format"
+              ]
+            },
+            "example": {
+              "format": "svg",
+              "request_id": "6f1c2d3e-4a5b-4c6d-8e7f-9a0b1c2d3e4f"
             }
           }
         }
@@ -30717,6 +33284,2028 @@
                 1,
                 2
               ]
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "POST * /api/v1/rest/library/tools/create_folder",
+    "kind": "api",
+    "reason": "Supported DAM integration operation: the local mothership launcher's library tools.",
+    "reviewed": true,
+    "sources": [
+      "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php"
+    ],
+    "operation": {
+      "operationId": "admin.api.dam.library_tools.create_folder",
+      "summary": "Library tool: create_folder",
+      "description": "Create a subfolder, or return the folder of that name already there. Runs the library_create_folder tool of the `mothership` MCP server (docs/api/mothership-mcp.md) with the same rules and wording, as the key's own admin; the local launcher (tools/mcp-launcher) is its client. A refusal answers {\"error\": text} with the text the stdio server gives.",
+      "security": [
+        {
+          "integrationBearer": []
+        }
+      ],
+      "x-surface": "integration",
+      "x-permissions": [
+        "api.dam.directory.create"
+      ],
+      "x-feature-flags": [],
+      "x-evidence": [
+        "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php",
+        "packages/Mothership/DAM/src/Mcp/LibraryTool.php",
+        "packages/Mothership/DAM/src/Mcp/LibraryOperations.php"
+      ],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "The tool result as {result: ...}.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "result": {
+                    "type": "object",
+                    "properties": {
+                      "folder_id": {
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "parent_id": {
+                        "type": "integer"
+                      },
+                      "created": {
+                        "type": "boolean"
+                      }
+                    }
+                  }
+                }
+              },
+              "example": {
+                "result": {
+                  "folder_id": 12,
+                  "name": "Renders",
+                  "parent_id": 1,
+                  "created": true
+                }
+              }
+            }
+          }
+        },
+        "401": {
+          "description": "Missing or invalid bearer authentication (integration routes).",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        },
+        "403": {
+          "description": "The key lacks this tool's scope, or the account may not do this.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "This action is unauthorized"
+              }
+            }
+          }
+        },
+        "404": {
+          "description": "The asset, folder, file or conversion does not exist or is not open to the account.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "Not found."
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "An unknown argument, a failed rule (all messages joined), or a refusal written for the agent.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "The producer field is required."
+              }
+            }
+          }
+        }
+      },
+      "requestBody": {
+        "required": true,
+        "description": "Create a subfolder, or return the folder of that name already there. Runs the library_create_folder tool of the `mothership` MCP server (docs/api/mothership-mcp.md) with the same rules and wording, as the key's own admin; the local launcher (tools/mcp-launcher) is its client. A refusal answers {\"error\": text} with the text the stdio server gives.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "parent_id": {
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "parent_id",
+                "name"
+              ]
+            },
+            "example": {
+              "parent_id": 1,
+              "name": "Renders"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "POST * /api/v1/rest/library/tools/fetch",
+    "kind": "api",
+    "reason": "Supported DAM integration operation: the local mothership launcher's library tools.",
+    "reviewed": true,
+    "sources": [
+      "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php"
+    ],
+    "operation": {
+      "operationId": "admin.api.dam.library_tools.fetch",
+      "summary": "Library tool: fetch",
+      "description": "Copy out one asset file: the main file, a stack file (file_id) or the 1080p web proxy (proxy). dest_dir is checked against the tool's rules and otherwise ignored: the launcher writes the copy. Runs the library_fetch tool of the `mothership` MCP server (docs/api/mothership-mcp.md) with the same rules and wording, as the key's own admin; the local launcher (tools/mcp-launcher) is its client. A refusal answers {\"error\": text} with the text the stdio server gives.",
+      "security": [
+        {
+          "integrationBearer": []
+        }
+      ],
+      "x-surface": "integration",
+      "x-permissions": [
+        "api.dam.assets.download"
+      ],
+      "x-feature-flags": [],
+      "x-evidence": [
+        "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php",
+        "packages/Mothership/DAM/src/Mcp/LibraryTool.php",
+        "packages/Mothership/DAM/src/Mcp/LibraryOperations.php"
+      ],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "The file's bytes. X-Library-Result carries base64 JSON {name, sha256, size, result}: the launcher checks the bytes against sha256 and size, picks a free local name from name, and fills result's null path, name and reused.",
+          "headers": {
+            "X-Library-Result": {
+              "description": "base64 JSON {name, sha256, size, result}",
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              },
+              "example": "file bytes"
+            }
+          }
+        },
+        "401": {
+          "description": "Missing or invalid bearer authentication (integration routes).",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        },
+        "403": {
+          "description": "The key lacks this tool's scope, or the account may not do this.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "This action is unauthorized"
+              }
+            }
+          }
+        },
+        "404": {
+          "description": "The asset, folder, file or conversion does not exist or is not open to the account.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "Not found."
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "An unknown argument, a failed rule (all messages joined), or a refusal written for the agent.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "The producer field is required."
+              }
+            }
+          }
+        },
+        "503": {
+          "description": "The stored bytes cannot be read right now.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "The stored bytes of this file cannot be read right now (the storage may be offline). Try again later."
+              }
+            }
+          }
+        }
+      },
+      "requestBody": {
+        "required": true,
+        "description": "Copy out one asset file: the main file, a stack file (file_id) or the 1080p web proxy (proxy). dest_dir is checked against the tool's rules and otherwise ignored: the launcher writes the copy. Runs the library_fetch tool of the `mothership` MCP server (docs/api/mothership-mcp.md) with the same rules and wording, as the key's own admin; the local launcher (tools/mcp-launcher) is its client. A refusal answers {\"error\": text} with the text the stdio server gives.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "asset_id": {
+                  "type": "integer"
+                },
+                "file_id": {
+                  "type": "integer"
+                },
+                "dest_dir": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "asset_id"
+              ]
+            },
+            "example": {
+              "asset_id": 41,
+              "file_id": 9,
+              "dest_dir": "/home/agent/work"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "POST * /api/v1/rest/library/tools/get_asset",
+    "kind": "api",
+    "reason": "Supported DAM integration operation: the local mothership launcher's library tools.",
+    "reviewed": true,
+    "sources": [
+      "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php"
+    ],
+    "operation": {
+      "operationId": "admin.api.dam.library_tools.get_asset",
+      "summary": "Library tool: get_asset",
+      "description": "Read one asset with its producer, provenance and notes. Runs the library_get_asset tool of the `mothership` MCP server (docs/api/mothership-mcp.md) with the same rules and wording, as the key's own admin; the local launcher (tools/mcp-launcher) is its client. A refusal answers {\"error\": text} with the text the stdio server gives.",
+      "security": [
+        {
+          "integrationBearer": []
+        }
+      ],
+      "x-surface": "integration",
+      "x-permissions": [
+        "api.dam.assets.getById"
+      ],
+      "x-feature-flags": [],
+      "x-evidence": [
+        "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php",
+        "packages/Mothership/DAM/src/Mcp/LibraryTool.php",
+        "packages/Mothership/DAM/src/Mcp/LibraryOperations.php"
+      ],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "The tool result as {result: ...}.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "result": {
+                    "type": "object",
+                    "properties": {
+                      "asset_id": {
+                        "type": "integer"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "file_name": {
+                        "type": "string"
+                      },
+                      "sha256": {
+                        "type": "string"
+                      },
+                      "producer": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              },
+              "example": {
+                "result": {
+                  "asset_id": 41,
+                  "title": "Hero render",
+                  "file_name": "hero.png",
+                  "sha256": "e3b0c442",
+                  "producer": "blender"
+                }
+              }
+            }
+          }
+        },
+        "401": {
+          "description": "Missing or invalid bearer authentication (integration routes).",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        },
+        "403": {
+          "description": "The key lacks this tool's scope, or the account may not do this.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "This action is unauthorized"
+              }
+            }
+          }
+        },
+        "404": {
+          "description": "The asset, folder, file or conversion does not exist or is not open to the account.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "Not found."
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "An unknown argument, a failed rule (all messages joined), or a refusal written for the agent.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "The producer field is required."
+              }
+            }
+          }
+        }
+      },
+      "requestBody": {
+        "required": true,
+        "description": "Read one asset with its producer, provenance and notes. Runs the library_get_asset tool of the `mothership` MCP server (docs/api/mothership-mcp.md) with the same rules and wording, as the key's own admin; the local launcher (tools/mcp-launcher) is its client. A refusal answers {\"error\": text} with the text the stdio server gives.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "asset_id": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "asset_id"
+              ]
+            },
+            "example": {
+              "asset_id": 41
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "POST * /api/v1/rest/library/tools/list_folders",
+    "kind": "api",
+    "reason": "Supported DAM integration operation: the local mothership launcher's library tools.",
+    "reviewed": true,
+    "sources": [
+      "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php"
+    ],
+    "operation": {
+      "operationId": "admin.api.dam.library_tools.list_folders",
+      "summary": "Library tool: list_folders",
+      "description": "List the folders the account can open, by parent_id or name. Runs the library_list_folders tool of the `mothership` MCP server (docs/api/mothership-mcp.md) with the same rules and wording, as the key's own admin; the local launcher (tools/mcp-launcher) is its client. A refusal answers {\"error\": text} with the text the stdio server gives.",
+      "security": [
+        {
+          "integrationBearer": []
+        }
+      ],
+      "x-surface": "integration",
+      "x-permissions": [
+        "api.dam.directory"
+      ],
+      "x-feature-flags": [],
+      "x-evidence": [
+        "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php",
+        "packages/Mothership/DAM/src/Mcp/LibraryTool.php",
+        "packages/Mothership/DAM/src/Mcp/LibraryOperations.php"
+      ],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "The tool result as {result: ...}.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "result": {
+                    "type": "object",
+                    "properties": {
+                      "folders": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "folder_id": {
+                              "type": "integer"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "parent_id": {
+                              "type": "integer"
+                            }
+                          }
+                        }
+                      },
+                      "next_after_id": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              "example": {
+                "result": {
+                  "folders": [
+                    {
+                      "folder_id": 12,
+                      "name": "Renders",
+                      "parent_id": 1
+                    }
+                  ],
+                  "next_after_id": null
+                }
+              }
+            }
+          }
+        },
+        "401": {
+          "description": "Missing or invalid bearer authentication (integration routes).",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        },
+        "403": {
+          "description": "The key lacks this tool's scope, or the account may not do this.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "This action is unauthorized"
+              }
+            }
+          }
+        },
+        "404": {
+          "description": "The asset, folder, file or conversion does not exist or is not open to the account.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "Not found."
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "An unknown argument, a failed rule (all messages joined), or a refusal written for the agent.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "The producer field is required."
+              }
+            }
+          }
+        }
+      },
+      "requestBody": {
+        "required": false,
+        "description": "List the folders the account can open, by parent_id or name. Runs the library_list_folders tool of the `mothership` MCP server (docs/api/mothership-mcp.md) with the same rules and wording, as the key's own admin; the local launcher (tools/mcp-launcher) is its client. A refusal answers {\"error\": text} with the text the stdio server gives.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "parent_id": {
+                  "type": "integer"
+                }
+              }
+            },
+            "example": {
+              "parent_id": 1
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "POST * /api/v1/rest/library/tools/list_stack",
+    "kind": "api",
+    "reason": "Supported DAM integration operation: the local mothership launcher's library tools.",
+    "reviewed": true,
+    "sources": [
+      "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php"
+    ],
+    "operation": {
+      "operationId": "admin.api.dam.library_tools.list_stack",
+      "summary": "Library tool: list_stack",
+      "description": "List the files stacked in one asset. Runs the library_list_stack tool of the `mothership` MCP server (docs/api/mothership-mcp.md) with the same rules and wording, as the key's own admin; the local launcher (tools/mcp-launcher) is its client. A refusal answers {\"error\": text} with the text the stdio server gives.",
+      "security": [
+        {
+          "integrationBearer": []
+        }
+      ],
+      "x-surface": "integration",
+      "x-permissions": [
+        "api.dam.assets.files.index"
+      ],
+      "x-feature-flags": [],
+      "x-evidence": [
+        "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php",
+        "packages/Mothership/DAM/src/Mcp/LibraryTool.php",
+        "packages/Mothership/DAM/src/Mcp/LibraryOperations.php"
+      ],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "The tool result as {result: ...}.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "result": {
+                    "type": "object",
+                    "properties": {
+                      "files": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "file_id": {
+                              "type": "integer"
+                            },
+                            "label": {
+                              "type": "string"
+                            },
+                            "extension": {
+                              "type": "string"
+                            },
+                            "size": {
+                              "type": "integer"
+                            },
+                            "sha256": {
+                              "type": "string"
+                            },
+                            "is_cover": {
+                              "type": "boolean"
+                            },
+                            "producer": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      },
+                      "next_after_id": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              "example": {
+                "result": {
+                  "files": [
+                    {
+                      "file_id": 9,
+                      "label": "hero.blend",
+                      "extension": "blend",
+                      "size": 1048576,
+                      "sha256": "e3b0c442",
+                      "is_cover": false,
+                      "producer": "blender"
+                    }
+                  ],
+                  "next_after_id": null
+                }
+              }
+            }
+          }
+        },
+        "401": {
+          "description": "Missing or invalid bearer authentication (integration routes).",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        },
+        "403": {
+          "description": "The key lacks this tool's scope, or the account may not do this.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "This action is unauthorized"
+              }
+            }
+          }
+        },
+        "404": {
+          "description": "The asset, folder, file or conversion does not exist or is not open to the account.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "Not found."
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "An unknown argument, a failed rule (all messages joined), or a refusal written for the agent.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "The producer field is required."
+              }
+            }
+          }
+        }
+      },
+      "requestBody": {
+        "required": true,
+        "description": "List the files stacked in one asset. Runs the library_list_stack tool of the `mothership` MCP server (docs/api/mothership-mcp.md) with the same rules and wording, as the key's own admin; the local launcher (tools/mcp-launcher) is its client. A refusal answers {\"error\": text} with the text the stdio server gives.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "asset_id": {
+                  "type": "integer"
+                },
+                "extension": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "asset_id"
+              ]
+            },
+            "example": {
+              "asset_id": 41,
+              "extension": "blend"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "POST * /api/v1/rest/library/tools/save",
+    "kind": "api",
+    "reason": "Supported DAM integration operation: the local mothership launcher's library tools.",
+    "reviewed": true,
+    "sources": [
+      "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php"
+    ],
+    "operation": {
+      "operationId": "admin.api.dam.library_tools.save",
+      "summary": "Library tool: save",
+      "description": "Save a file as a new asset (folder_id) or a stack member (stack_asset_id), with producer, provenance, notes and request_id replay. The file is the multipart field file and stands in for local_path, which is checked as an argument and never opened; without name the local file's own name is used, sent as the JSON field upload because PHP keeps only the part of an upload's file name after its last backslash. Runs the library_save tool of the `mothership` MCP server (docs/api/mothership-mcp.md) with the same rules and wording, as the key's own admin; the local launcher (tools/mcp-launcher) is its client. A refusal answers {\"error\": text} with the text the stdio server gives.",
+      "security": [
+        {
+          "integrationBearer": []
+        }
+      ],
+      "x-surface": "integration",
+      "x-permissions": [
+        "api.dam.assets.upload"
+      ],
+      "x-feature-flags": [],
+      "x-evidence": [
+        "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php",
+        "packages/Mothership/DAM/src/Mcp/LibraryTool.php",
+        "packages/Mothership/DAM/src/Mcp/LibraryOperations.php"
+      ],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "The tool result as {result: ...}.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "result": {
+                    "type": "object",
+                    "properties": {
+                      "asset_id": {
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "sha256": {
+                        "type": "string"
+                      },
+                      "source_sha256": {
+                        "type": "string"
+                      },
+                      "replayed": {
+                        "type": "boolean"
+                      },
+                      "derived_from": {
+                        "type": "array",
+                        "items": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "example": {
+                "result": {
+                  "asset_id": 41,
+                  "name": "hero.png",
+                  "title": "Hero render",
+                  "sha256": "e3b0c442",
+                  "source_sha256": "e3b0c442",
+                  "replayed": false,
+                  "derived_from": [
+                    7
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "401": {
+          "description": "Missing or invalid bearer authentication (integration routes).",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        },
+        "403": {
+          "description": "The key lacks this tool's scope, or the account may not do this.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "This action is unauthorized"
+              }
+            }
+          }
+        },
+        "404": {
+          "description": "The asset, folder, file or conversion does not exist or is not open to the account.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "Not found."
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "An unknown argument, a failed rule (all messages joined), or a refusal written for the agent.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "The producer field is required."
+              }
+            }
+          }
+        },
+        "409": {
+          "description": "The request_id was already used with other bytes, or the asset was merged.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "The request conflicts with an earlier save, or the asset was merged into another asset."
+              }
+            }
+          }
+        },
+        "413": {
+          "description": "The upload is larger than the server accepts in one request, or than the library limit.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "The file exceeds the library limit."
+              }
+            }
+          }
+        },
+        "503": {
+          "description": "An earlier save with this request_id is still finishing, or the stored bytes cannot be read right now.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "The Mothership is busy finishing an earlier save. Try again shortly with the same request_id."
+              }
+            }
+          }
+        }
+      },
+      "requestBody": {
+        "required": true,
+        "description": "Save a file as a new asset (folder_id) or a stack member (stack_asset_id), with producer, provenance, notes and request_id replay. The file is the multipart field file and stands in for local_path, which is checked as an argument and never opened; without name the local file's own name is used, sent as the JSON field upload because PHP keeps only the part of an upload's file name after its last backslash. Runs the library_save tool of the `mothership` MCP server (docs/api/mothership-mcp.md) with the same rules and wording, as the key's own admin; the local launcher (tools/mcp-launcher) is its client. A refusal answers {\"error\": text} with the text the stdio server gives.",
+        "content": {
+          "multipart/form-data": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "arguments": {
+                  "type": "string",
+                  "description": "The tool arguments as one JSON object."
+                },
+                "upload": {
+                  "type": "string",
+                  "description": "The local file's own name as one JSON object, {\"name\": ...}. Without it the upload's file name is used."
+                },
+                "file": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "required": [
+                "arguments",
+                "file"
+              ]
+            },
+            "example": {
+              "arguments": "{\"local_path\": \"/home/agent/renders/hero.png\", \"folder_id\": 12, \"title\": \"Hero render\", \"tags\": [\"lobby\"], \"producer\": {\"tool\": \"blender\", \"version\": \"4.4\"}, \"provenance\": {\"backend\": \"cycles\", \"reference_asset_ids\": [7]}, \"notes\": \"Final lighting pass.\", \"request_id\": \"6f1c2d3e-4a5b-4c6d-8e7f-9a0b1c2d3e4f\"}",
+              "upload": "{\"name\": \"hero.png\"}",
+              "file": "binary file"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "POST * /api/v1/rest/library/tools/search",
+    "kind": "api",
+    "reason": "Supported DAM integration operation: the local mothership launcher's library tools.",
+    "reviewed": true,
+    "sources": [
+      "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php"
+    ],
+    "operation": {
+      "operationId": "admin.api.dam.library_tools.search",
+      "summary": "Library tool: search",
+      "description": "Find library assets by name, title, tag, extension, kind, folder or producer. Runs the library_search tool of the `mothership` MCP server (docs/api/mothership-mcp.md) with the same rules and wording, as the key's own admin; the local launcher (tools/mcp-launcher) is its client. A refusal answers {\"error\": text} with the text the stdio server gives.",
+      "security": [
+        {
+          "integrationBearer": []
+        }
+      ],
+      "x-surface": "integration",
+      "x-permissions": [
+        "api.dam.assets"
+      ],
+      "x-feature-flags": [],
+      "x-evidence": [
+        "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php",
+        "packages/Mothership/DAM/src/Mcp/LibraryTool.php",
+        "packages/Mothership/DAM/src/Mcp/LibraryOperations.php"
+      ],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "The tool result as {result: ...}.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "result": {
+                    "type": "object",
+                    "properties": {
+                      "assets": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "asset_id": {
+                              "type": "integer"
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "file_name": {
+                              "type": "string"
+                            },
+                            "extension": {
+                              "type": "string"
+                            },
+                            "kind": {
+                              "type": "string"
+                            },
+                            "size": {
+                              "type": "integer"
+                            },
+                            "tags": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "producer": {
+                              "type": "string"
+                            },
+                            "created_at": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      },
+                      "next_after_id": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              "example": {
+                "result": {
+                  "assets": [
+                    {
+                      "asset_id": 41,
+                      "title": "Hero render",
+                      "file_name": "hero.png",
+                      "extension": "png",
+                      "kind": "image",
+                      "size": 52133,
+                      "tags": [
+                        "lobby"
+                      ],
+                      "producer": "blender",
+                      "created_at": "2026-11-23T12:00:00+00:00"
+                    }
+                  ],
+                  "next_after_id": null
+                }
+              }
+            }
+          }
+        },
+        "401": {
+          "description": "Missing or invalid bearer authentication (integration routes).",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        },
+        "403": {
+          "description": "The key lacks this tool's scope, or the account may not do this.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "This action is unauthorized"
+              }
+            }
+          }
+        },
+        "404": {
+          "description": "The asset, folder, file or conversion does not exist or is not open to the account.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "Not found."
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "An unknown argument, a failed rule (all messages joined), or a refusal written for the agent.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "The producer field is required."
+              }
+            }
+          }
+        }
+      },
+      "requestBody": {
+        "required": false,
+        "description": "Find library assets by name, title, tag, extension, kind, folder or producer. Runs the library_search tool of the `mothership` MCP server (docs/api/mothership-mcp.md) with the same rules and wording, as the key's own admin; the local launcher (tools/mcp-launcher) is its client. A refusal answers {\"error\": text} with the text the stdio server gives.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "query": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "limit": {
+                  "type": "integer"
+                }
+              }
+            },
+            "example": {
+              "query": "lobby",
+              "kind": "image",
+              "limit": 50
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "POST * /api/v1/rest/library/tools/update",
+    "kind": "api",
+    "reason": "Supported DAM integration operation: the local mothership launcher's library tools.",
+    "reviewed": true,
+    "sources": [
+      "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php"
+    ],
+    "operation": {
+      "operationId": "admin.api.dam.library_tools.update",
+      "summary": "Library tool: update",
+      "description": "Change one asset's title, or add or remove tags. Runs the library_update tool of the `mothership` MCP server (docs/api/mothership-mcp.md) with the same rules and wording, as the key's own admin; the local launcher (tools/mcp-launcher) is its client. A refusal answers {\"error\": text} with the text the stdio server gives.",
+      "security": [
+        {
+          "integrationBearer": []
+        }
+      ],
+      "x-surface": "integration",
+      "x-permissions": [
+        "api.dam.assets.update"
+      ],
+      "x-feature-flags": [],
+      "x-evidence": [
+        "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php",
+        "packages/Mothership/DAM/src/Mcp/LibraryTool.php",
+        "packages/Mothership/DAM/src/Mcp/LibraryOperations.php"
+      ],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "The tool result as {result: ...}.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "result": {
+                    "type": "object",
+                    "properties": {
+                      "asset_id": {
+                        "type": "integer"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "tags": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "example": {
+                "result": {
+                  "asset_id": 41,
+                  "title": "Hero render final",
+                  "tags": [
+                    "lobby"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "401": {
+          "description": "Missing or invalid bearer authentication (integration routes).",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        },
+        "403": {
+          "description": "The key lacks this tool's scope, or the account may not do this.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "This action is unauthorized"
+              }
+            }
+          }
+        },
+        "404": {
+          "description": "The asset, folder, file or conversion does not exist or is not open to the account.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "Not found."
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "An unknown argument, a failed rule (all messages joined), or a refusal written for the agent.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "The producer field is required."
+              }
+            }
+          }
+        }
+      },
+      "requestBody": {
+        "required": true,
+        "description": "Change one asset's title, or add or remove tags. Runs the library_update tool of the `mothership` MCP server (docs/api/mothership-mcp.md) with the same rules and wording, as the key's own admin; the local launcher (tools/mcp-launcher) is its client. A refusal answers {\"error\": text} with the text the stdio server gives.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "asset_id": {
+                  "type": "integer"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "tags_remove": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "asset_id"
+              ]
+            },
+            "example": {
+              "asset_id": 41,
+              "title": "Hero render final",
+              "tags_remove": [
+                "night"
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "POST * /api/v1/rest/library/tools/vectorization",
+    "kind": "api",
+    "reason": "Supported DAM integration operation: the local mothership launcher's library tools.",
+    "reviewed": true,
+    "sources": [
+      "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php"
+    ],
+    "operation": {
+      "operationId": "admin.api.dam.library_tools.vectorization",
+      "summary": "Library tool: vectorization",
+      "description": "Read one conversion's status; with format, answer its completed result's bytes as fetch does. Runs the library_vectorization tool of the `mothership` MCP server (docs/api/mothership-mcp.md) with the same rules and wording, as the key's own admin; the local launcher (tools/mcp-launcher) is its client. A refusal answers {\"error\": text} with the text the stdio server gives.",
+      "security": [
+        {
+          "integrationBearer": []
+        }
+      ],
+      "x-surface": "integration",
+      "x-permissions": [
+        "api.dam.vectorizations.show"
+      ],
+      "x-feature-flags": [],
+      "x-evidence": [
+        "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php",
+        "packages/Mothership/DAM/src/Mcp/LibraryTool.php",
+        "packages/Mothership/DAM/src/Mcp/LibraryOperations.php"
+      ],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "The tool result as {result: ...}.",
+          "headers": {
+            "X-Library-Result": {
+              "description": "base64 JSON {name, sha256, size, result}",
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "result": {
+                    "type": "object",
+                    "properties": {
+                      "result": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "example": {
+                "result": {
+                  "result": {
+                    "id": "6f1c2d3e-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+                    "status": "completed"
+                  }
+                }
+              }
+            },
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              },
+              "example": "file bytes"
+            }
+          }
+        },
+        "401": {
+          "description": "Missing or invalid bearer authentication (integration routes).",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        },
+        "403": {
+          "description": "The key lacks this tool's scope, or the account may not do this.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "This action is unauthorized"
+              }
+            }
+          }
+        },
+        "404": {
+          "description": "The asset, folder, file or conversion does not exist or is not open to the account.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "Not found."
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "An unknown argument, a failed rule (all messages joined), or a refusal written for the agent.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "The producer field is required."
+              }
+            }
+          }
+        }
+      },
+      "requestBody": {
+        "required": true,
+        "description": "Read one conversion's status; with format, answer its completed result's bytes as fetch does. Runs the library_vectorization tool of the `mothership` MCP server (docs/api/mothership-mcp.md) with the same rules and wording, as the key's own admin; the local launcher (tools/mcp-launcher) is its client. A refusal answers {\"error\": text} with the text the stdio server gives.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "format": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id"
+              ]
+            },
+            "example": {
+              "id": "6f1c2d3e-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+              "format": "svg"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "POST * /api/v1/rest/library/tools/vectorize",
+    "kind": "api",
+    "reason": "Supported DAM integration operation: the local mothership launcher's library tools.",
+    "reviewed": true,
+    "sources": [
+      "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php"
+    ],
+    "operation": {
+      "operationId": "admin.api.dam.library_tools.vectorize",
+      "summary": "Library tool: vectorize",
+      "description": "Queue a raster-to-vector conversion: onto asset_id in format (JSON body), or a one-off of an uploaded file standing in for local_path (multipart). Runs the library_vectorize tool of the `mothership` MCP server (docs/api/mothership-mcp.md) with the same rules and wording, as the key's own admin; the local launcher (tools/mcp-launcher) is its client. A refusal answers {\"error\": text} with the text the stdio server gives.",
+      "security": [
+        {
+          "integrationBearer": []
+        }
+      ],
+      "x-surface": "integration",
+      "x-permissions": [
+        "api.dam.vectorizations.create"
+      ],
+      "x-feature-flags": [],
+      "x-evidence": [
+        "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php",
+        "packages/Mothership/DAM/src/Mcp/LibraryTool.php",
+        "packages/Mothership/DAM/src/Mcp/LibraryOperations.php"
+      ],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "The tool result as {result: ...}.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "result": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "type": "string"
+                      },
+                      "note": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              },
+              "example": {
+                "result": {
+                  "id": "6f1c2d3e-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+                  "status": "queued",
+                  "kind": "one_off",
+                  "note": "Poll library_vectorization with this id until status is completed or failed."
+                }
+              }
+            }
+          }
+        },
+        "401": {
+          "description": "Missing or invalid bearer authentication (integration routes).",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        },
+        "403": {
+          "description": "The key lacks this tool's scope, or the account may not do this.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "This action is unauthorized"
+              }
+            }
+          }
+        },
+        "404": {
+          "description": "The asset, folder, file or conversion does not exist or is not open to the account.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "Not found."
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "An unknown argument, a failed rule (all messages joined), or a refusal written for the agent.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "The producer field is required."
+              }
+            }
+          }
+        },
+        "413": {
+          "description": "The upload is larger than the server accepts in one request, or than the library limit.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "The file exceeds the library limit."
+              }
+            }
+          }
+        },
+        "503": {
+          "description": "Image Vectorization is not connected.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "Image Vectorization is not connected."
+              }
+            }
+          }
+        }
+      },
+      "requestBody": {
+        "required": true,
+        "description": "Queue a raster-to-vector conversion: onto asset_id in format (JSON body), or a one-off of an uploaded file standing in for local_path (multipart). Runs the library_vectorize tool of the `mothership` MCP server (docs/api/mothership-mcp.md) with the same rules and wording, as the key's own admin; the local launcher (tools/mcp-launcher) is its client. A refusal answers {\"error\": text} with the text the stdio server gives.",
+        "content": {
+          "multipart/form-data": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "arguments": {
+                  "type": "string",
+                  "description": "The tool arguments as one JSON object."
+                },
+                "file": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "required": [
+                "arguments",
+                "file"
+              ]
+            },
+            "example": {
+              "arguments": "{\"local_path\": \"/home/agent/logo.png\", \"request_id\": \"6f1c2d3e-4a5b-4c6d-8e7f-9a0b1c2d3e4f\"}",
+              "file": "binary file"
             }
           }
         }
@@ -37588,6 +42177,380 @@
     }
   },
   {
+    "id": "POST * /api/v1/rest/vectorizations",
+    "kind": "api",
+    "reason": "Supported DAM integration operation.",
+    "reviewed": true,
+    "sources": [
+      "packages/Mothership/DAM/src/Http/Controllers/API/Asset/VectorizationController.php"
+    ],
+    "operation": {
+      "operationId": "admin.api.dam.vectorizations.store",
+      "summary": "Vectorization: store",
+      "description": "Convert a one-off multipart file (png, jpg, jpeg, webp, bmp, gif, tif or tiff, at most 20 MiB and 33,554,432 pixels) to SVG and PDF. Nothing is filed: both results belong to the key's admin and are read from the file route. format is optional and ignored, since both formats are made. request_id replay, the allowance and the 503 behave as for an asset conversion. Answers 202 with the queued conversion. See the DAM API details article for errors and lifecycle behavior.",
+      "security": [
+        {
+          "integrationBearer": []
+        }
+      ],
+      "x-surface": "integration",
+      "x-permissions": [
+        "api.dam.vectorizations.create"
+      ],
+      "x-feature-flags": [],
+      "x-evidence": [
+        "packages/Mothership/DAM/src/Http/Controllers/API/Asset/VectorizationController.php"
+      ],
+      "parameters": [],
+      "responses": {
+        "202": {
+          "description": "Convert a one-off multipart file (png, jpg, jpeg, webp, bmp, gif, tif or tiff, at most 20 MiB and 33,554,432 pixels) to SVG and PDF. Nothing is filed: both results belong to the key's admin and are read from the file route. format is optional and ignored, since both formats are made. request_id replay, the allowance and the 503 behave as for an asset conversion. Answers 202 with the queued conversion.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "data": {
+                    "type": "object",
+                    "properties": {
+                      "vectorization": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string"
+                          },
+                          "format": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "source_asset_id": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "charged": {
+                            "type": "boolean"
+                          },
+                          "error_code": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "message": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "formats": {
+                            "type": "array",
+                            "items": {}
+                          },
+                          "output": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "created_at": {
+                            "type": "string"
+                          },
+                          "updated_at": {
+                            "type": "string"
+                          },
+                          "downloads": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "example": {
+                "success": true,
+                "data": {
+                  "vectorization": {
+                    "id": "6f1c2d3e-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+                    "status": "queued",
+                    "kind": "one_off",
+                    "format": null,
+                    "source_asset_id": null,
+                    "charged": false,
+                    "error_code": null,
+                    "message": null,
+                    "formats": [],
+                    "output": null,
+                    "created_at": "2026-11-21T12:00:00+00:00",
+                    "updated_at": "2026-11-21T12:00:00+00:00",
+                    "downloads": null
+                  }
+                }
+              }
+            }
+          }
+        },
+        "401": {
+          "description": "Missing or invalid bearer authentication (integration routes).",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        },
+        "403": {
+          "description": "API permission, target access, or signature check failed.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        },
+        "404": {
+          "description": "Requested record or stored file does not exist.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation failed; upload/deletion may instead return the operation-specific errors/analysis described above.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        },
+        "503": {
+          "description": "Image Vectorization is not connected.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        },
+        "409": {
+          "description": "The request_id was already used with a different image.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        },
+        "429": {
+          "description": "More than 10 conversion requests in a minute.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        }
+      },
+      "requestBody": {
+        "required": true,
+        "description": "Convert a one-off multipart file (png, jpg, jpeg, webp, bmp, gif, tif or tiff, at most 20 MiB and 33,554,432 pixels) to SVG and PDF. Nothing is filed: both results belong to the key's admin and are read from the file route. format is optional and ignored, since both formats are made. request_id replay, the allowance and the 503 behave as for an asset conversion. Answers 202 with the queued conversion.",
+        "content": {
+          "multipart/form-data": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "file": {
+                  "type": "string",
+                  "format": "binary"
+                },
+                "format": {
+                  "type": "string"
+                },
+                "request_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "file"
+              ]
+            },
+            "example": {
+              "file": "binary file",
+              "format": "svg",
+              "request_id": "6f1c2d3e-4a5b-4c6d-8e7f-9a0b1c2d3e4f"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
     "id": "PUT * /api/v1/rest/ai-vocabulary/{term}",
     "kind": "api",
     "reason": "Supported DAM integration operation.",
@@ -38127,6 +43090,383 @@
                 "message": "Request could not be completed"
               }
             }
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "PUT * /api/v1/rest/assets/upload/chunks/{uuid}/{index}",
+    "kind": "api",
+    "reason": "Supported DAM integration operation: large files in parts.",
+    "reviewed": true,
+    "sources": [
+      "packages/Mothership/DAM/src/Http/Controllers/API/Asset/ChunkUploadController.php"
+    ],
+    "operation": {
+      "operationId": "admin.api.dam.assets.chunk_upload.store",
+      "summary": "Chunked upload: send a part",
+      "description": "REST twin of the Library's chunked upload (docs/api/chunked-upload.md), as the key's own admin with the upload scope: a file over the single-request limit (about 100 MB through the site's proxy) goes up in parts of chunk_size bytes, and the completed upload is the asset. Sends part index as the raw request body (application/octet-stream), chunk_size bytes except the last. Content-Range names its bytes (bytes start-end/total) and X-Chunk-SHA256 its sha256 in hex; a part that does not match is refused and can be sent again. Sending a received part again replaces it.",
+      "security": [
+        {
+          "integrationBearer": []
+        }
+      ],
+      "x-surface": "integration",
+      "x-permissions": [
+        "api.dam.assets.upload"
+      ],
+      "x-feature-flags": [],
+      "x-evidence": [
+        "packages/Mothership/DAM/src/Http/Controllers/API/Asset/ChunkUploadController.php",
+        "packages/Mothership/DAM/src/Http/Controllers/Asset/ChunkUploadController.php",
+        "packages/Mothership/DAM/src/Services/ChunkUploadService.php"
+      ],
+      "parameters": [
+        {
+          "name": "uuid",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "index",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        {
+          "name": "Content-Range",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "type": "string"
+          },
+          "example": "bytes 0-33554431/104857600"
+        },
+        {
+          "name": "X-Chunk-SHA256",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "The upload's status: state (receiving, queued, assembling, completed, failed, cancelled, expired), the part size and count, the indices received, and asset_id once completed.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "code": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "retryable": {
+                    "type": "boolean"
+                  },
+                  "upload": {
+                    "type": "object",
+                    "properties": {
+                      "uuid": {
+                        "type": "string"
+                      },
+                      "state": {
+                        "type": "string"
+                      },
+                      "expected_bytes": {
+                        "type": "integer"
+                      },
+                      "received_bytes": {
+                        "type": "integer"
+                      },
+                      "finalization_bytes": {
+                        "type": "integer"
+                      },
+                      "chunk_size": {
+                        "type": "integer"
+                      },
+                      "chunk_count": {
+                        "type": "integer"
+                      },
+                      "received_indices": {
+                        "type": "array",
+                        "items": {
+                          "type": "integer"
+                        }
+                      },
+                      "asset_id": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "asset_file_id": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "failure_code": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "failure_reason": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "expires_at": {
+                        "type": "string"
+                      },
+                      "duplicate": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "similar": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "published_note": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "file_name": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    }
+                  }
+                }
+              },
+              "example": {
+                "success": true,
+                "code": null,
+                "message": "Chunk accepted.",
+                "retryable": false,
+                "upload": {
+                  "uuid": "5f0c8a5e-2b7d-4c55-9a51-4c1f1d6d2f10",
+                  "state": "receiving",
+                  "expected_bytes": 104857600,
+                  "received_bytes": 33554432,
+                  "finalization_bytes": 0,
+                  "chunk_size": 33554432,
+                  "chunk_count": 4,
+                  "received_indices": [
+                    0
+                  ],
+                  "asset_id": null,
+                  "asset_file_id": null,
+                  "failure_code": null,
+                  "failure_reason": null,
+                  "expires_at": "2026-11-28T12:00:00.000000Z",
+                  "duplicate": null,
+                  "similar": null,
+                  "published_note": null,
+                  "file_name": null
+                }
+              }
+            }
+          }
+        },
+        "401": {
+          "description": "Missing or invalid bearer authentication (integration routes).",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "errors": {
+                    "type": "object"
+                  },
+                  "analysis": {
+                    "type": "object"
+                  }
+                }
+              },
+              "example": {
+                "message": "Request could not be completed"
+              }
+            }
+          }
+        },
+        "403": {
+          "description": "The key lacks this tool's scope, or the account may not do this.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  }
+                }
+              },
+              "example": {
+                "error": "This action is unauthorized"
+              }
+            }
+          }
+        },
+        "409": {
+          "description": "The upload is completing, completed, cancelled or expired.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "retryable": {
+                    "type": "boolean"
+                  },
+                  "upload": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              },
+              "example": {
+                "success": false,
+                "code": "upload_not_receiving",
+                "message": "The upload is not accepting chunks.",
+                "retryable": false,
+                "upload": null
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "The range, length or checksum does not match the part.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "retryable": {
+                    "type": "boolean"
+                  },
+                  "upload": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              },
+              "example": {
+                "success": false,
+                "code": "chunk_checksum_mismatch",
+                "message": "The chunk checksum does not match.",
+                "retryable": false,
+                "upload": null
+              }
+            }
+          }
+        },
+        "507": {
+          "description": "The part could not be stored; retryable is true.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "success": {
+                    "type": "boolean"
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "retryable": {
+                    "type": "boolean"
+                  },
+                  "upload": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              },
+              "example": {
+                "success": false,
+                "code": "chunk_storage_failed",
+                "message": "The chunk could not be stored.",
+                "retryable": false,
+                "upload": null
+              }
+            }
+          }
+        }
+      },
+      "requestBody": {
+        "required": true,
+        "description": "The part's bytes.",
+        "content": {
+          "application/octet-stream": {
+            "schema": {
+              "type": "string",
+              "format": "binary"
+            },
+            "example": "<part bytes>"
           }
         }
       }

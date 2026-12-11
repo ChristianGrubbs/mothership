@@ -75,7 +75,7 @@ return [
     'presence_connection' => env('MOTHERSHIP_HOME_PRESENCE_CONNECTION', 'default'),
 
     // A library store on another machine. A host process writes its free and total bytes to a capacity file
-    // (storage/app/private/umbrel-capacity.json); a file older than this reads as the store being unreachable.
+    // (storage/app/private/umbrel-capacity.json); a file older than this cannot report current capacity.
     'store_capacity' => [
         'label'           => 'Umbrel',
         'max_age_minutes' => 15,

@@ -45,6 +45,7 @@ final class AppModel {
     @ObservationIgnored private var tunnelJobRunning = false
     @ObservationIgnored private var heldContainers = HeldReading<ContainerReading>()
     @ObservationIgnored private var heldBridges = HeldReading<[BridgeReading]>()
+    @ObservationIgnored private var heldHost = HeldReading<LinuxHostReading>()
     @ObservationIgnored private var storeState = StoreState.checking
     @ObservationIgnored private var lastStoreRead: Date?
     @ObservationIgnored private var storeReadRunning = false
@@ -52,6 +53,9 @@ final class AppModel {
     @ObservationIgnored private var bridgeWatch = BridgeWatch()
     @ObservationIgnored private var bridgeRestart: (id: String, name: String, started: Date)?
     @ObservationIgnored private var queueRead: Task<Void, Never>?
+    @ObservationIgnored private var driveWatch: DriveWatch?
+    @ObservationIgnored private var driveRecovery = DriveRecovery()
+    @ObservationIgnored private var driveWatchUnavailableLogged = false
 
     private var probes: Probes? { config.map { Probes(config: $0) } }
     private var runner: ActionRunner? { config.map { ActionRunner(config: $0) } }
@@ -62,6 +66,10 @@ final class AppModel {
         storeState = config?.umbrelStore?.sshArguments == nil ? .notSetUp : .checking
         snapshot.store = storeState
         craftStatus = (try? String(contentsOf: BarPaths.craftStatus, encoding: .utf8)).flatMap(parseCraftStatus)
+        let storedDrop = (try? String(contentsOf: BarPaths.driveDrop, encoding: .utf8))
+            .flatMap { ISO8601DateFormatter().date(from: $0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        // A drop recorded for a stack on this Mac means nothing once the app watches another host.
+        driveRecovery = DriveRecovery(droppedAt: config?.controlsStack == true ? storedDrop : nil)
     }
 
     var verdict: Verdict {
@@ -83,6 +91,7 @@ final class AppModel {
             siteResult: siteResult.flatMap { now.timeIntervalSince($0.finished) < siteResultShownFor ? $0.message : nil },
             checkedText: checkedText,
             startAtLogin: startAtLogin,
+            remoteHost: config?.linuxHost?.displayName,
             craft: config?.craftTool == nil ? nil : CraftPanel(
                 status: craftStatus, isChecking: craftChecking, checkFailed: craftCheckFailed,
                 checkedText: craftCheckedText, isOpen: showingCraft
@@ -128,6 +137,7 @@ final class AppModel {
         BarLog.write("info", "app.started", loc: "AppModel.start", ctx: ["login": "\(launchedAtLogin)"])
         reattach()
         runner?.pruneOldFiles()
+        startDriveWatch()
         if launchedAtLogin { startForLoginIfNeeded() }
         launchRequestedTestAction()
         pollTask = Task { [weak self] in
@@ -152,10 +162,16 @@ final class AppModel {
     // MARK: Actions
 
     private func request(_ kind: ActionKind) {
+        if kind.changesStack, config?.controlsStack == false {
+            BarLog.write("warn", "action.refused_remote_stack", loc: "AppModel.request", ctx: ["kind": kind.rawValue])
+            return
+        }
         failure = nil
         siteResult = nil
+        // The operator has taken over, so a drop the app was waiting to recover from is theirs now.
+        if driveRecovery.droppedAt != nil, !kind.isCraft { forgetDriveDrop(reason: "operator_action") }
         switch kind {
-        case .start, .login, .craftApps:
+        case .start, .login, .recover, .craftApps:
             launch(kind)
         case .craftMCP where craftStatus?.mcp.isInUse != true:
             launch(.craftMCP)
@@ -257,10 +273,10 @@ final class AppModel {
         BarLog.write("info", "action.reattached", loc: "AppModel.reattach", ctx: ["id": current.id])
     }
 
-    /// The only automatic start. The app never restarts the stack because it looks down:
-    /// a planned deploy keeps it down on purpose.
+    /// One of two automatic starts; the other is the recovery after a drive drop. The app never restarts the
+    /// stack because it looks down: a planned deploy keeps it down on purpose.
     private func startForLoginIfNeeded() {
-        guard startAtLogin, config != nil else { return }
+        guard startAtLogin, config?.controlsStack == true else { return }
         let previous = try? String(contentsOf: BarPaths.loginMarker, encoding: .utf8)
         guard previous != LoginSession.current() else {
             BarLog.write("info", "login.already_handled", loc: "AppModel.startForLoginIfNeeded")
@@ -371,8 +387,71 @@ final class AppModel {
         snapshot.store = storeState
     }
 
-    /// Restarts a stopped bridge, one at a time. This is the only thing the app restarts by itself, and it
-    /// never runs the stack's own `up` or `down`. The runner repeats every safety check before it acts.
+    // MARK: Drive drops
+
+    /// Runs at startup and again on every poll until it succeeds, because the app may open while the drive is away.
+    private func startDriveWatch() {
+        guard let path = config?.diskPath, driveWatch == nil else { return }
+        driveWatch = DriveWatch(path: path) { [weak self] in self?.driveDropped() }
+        if driveWatch == nil, !driveWatchUnavailableLogged {
+            driveWatchUnavailableLogged = true
+            BarLog.write("warn", "drive.watch_unavailable", loc: "AppModel.startDriveWatch", ctx: ["path": path])
+        }
+    }
+
+    private func driveDropped() {
+        // While an action or another session owns the stack, a drop is theirs to deal with. Recording it would
+        // let the recovery restart a stack that a Stop or a deploy is taking down on purpose.
+        guard activeAction == nil, !externalBusy else {
+            BarLog.write("info", "drive.drop_ignored", loc: "AppModel.driveDropped", ctx: ["reason": "stack_being_changed"])
+            return
+        }
+        let stackWasRunning = (snapshot.containers?.running ?? 0) > 0
+        if driveRecovery.driveDropped(stackWasRunning: stackWasRunning, at: Date()), let droppedAt = driveRecovery.droppedAt {
+            try? FileManager.default.createDirectory(at: BarPaths.root, withIntermediateDirectories: true)
+            try? ISO8601DateFormatter().string(from: droppedAt).write(to: BarPaths.driveDrop, atomically: true, encoding: .utf8)
+        }
+        BarLog.write(
+            "warn", "drive.drop_recorded", loc: "AppModel.driveDropped",
+            ctx: ["stack_was_running": "\(stackWasRunning)", "pending": "\(driveRecovery.droppedAt != nil)"]
+        )
+        wake()
+    }
+
+    private func forgetDriveDrop(reason: String) {
+        driveRecovery.reset()
+        try? FileManager.default.removeItem(at: BarPaths.driveDrop)
+        BarLog.write("info", "drive.drop_forgotten", loc: "AppModel.forgetDriveDrop", ctx: ["reason": reason])
+    }
+
+    /// Restarts the stack once after its drive dropped off and came back. The runner repeats every safety check,
+    /// so a deploy that started in the meantime still wins.
+    private func recoverFromDriveDropIfDue() {
+        startDriveWatch()
+        guard driveRecovery.droppedAt != nil else { return }
+        // Another session running the stack's `up` or `down` has taken it over, so the drop is no longer ours.
+        if externalBusy {
+            forgetDriveDrop(reason: "external_change")
+            return
+        }
+        guard let driveWatch else { return }
+        let now = Date()
+        driveRecovery.observe(driveReadable: driveWatch.isMounted() && !snapshot.driveBlocked, at: now)
+        let clear = activeAction == nil && !externalBusy
+        switch driveRecovery.next(clear: clear, stackHealthy: verdict.overall == .online, now: now) {
+        case .wait:
+            return
+        case .discard:
+            forgetDriveDrop(reason: "stack_healthy")
+        case .recover:
+            forgetDriveDrop(reason: "recovering")
+            BarLog.write("warn", "drive.recovery_started", loc: "AppModel.recoverFromDriveDropIfDue")
+            launch(.recover)
+        }
+    }
+
+    /// Restarts a stopped bridge, one at a time. Apart from the drive-drop recovery, this is the only thing the
+    /// app restarts by itself, and it never runs the stack's own `up` or `down`. The runner repeats every safety check before it acts.
     private func watchBridges(
         readings: [BridgeReading]?, targets: [BridgeTarget], containers: ContainerReading?, driveBlocked: Bool
     ) {
@@ -421,6 +500,10 @@ final class AppModel {
         guard let probes else { return }
         refreshStoreIfDue()
         checkCraft(force: false)
+        if config?.linuxHost != nil {
+            await pollLinuxHost(probes)
+            return
+        }
         let pollStarted = Date()
         async let siteResult = probes.site()
         async let tunnel = probes.tunnel(lastKnownJobRunning: tunnelJobRunning)
@@ -483,6 +566,66 @@ final class AppModel {
         next.stats = await stats
         next.store = storeState
         if readStats { lastStatsRead = Date() }
+        snapshot = next
+        lastChecked = Date()
+        now = Date()
+        trackAction()
+        recoverFromDriveDropIfDue()
+    }
+
+    /// The stack on a Linux host. The site is read from here on every poll. Everything else comes from one SSH
+    /// read on that host, which launches a process, so it keeps the cadence of the process reads above. Stats
+    /// ride along on that read while the panel is open. Nothing here changes the host.
+    private func pollLinuxHost(_ probes: Probes) async {
+        let pollStarted = Date()
+        let site = await probes.site()
+        let readStats = panelIsOpen && pollStarted.timeIntervalSince(lastStatsRead) >= statsReadInterval
+        let readHost = readStats || processReadsAreDue(ProcessReadCheck(
+            lastRead: lastProcessRead, lastSucceeded: lastProcessReadSucceeded,
+            looksHealthy: verdict.overall == .online,
+            siteChanged: siteOKAtProcessRead.map { $0 != site.publicOK } ?? false,
+            panelIsOpen: panelIsOpen, actionRunning: activeAction != nil
+        ), now: pollStarted)
+
+        var next = snapshot
+        next.site = SiteReading(publicStatus: site.publicStatus, publicMs: site.publicMs, originStatus: snapshot.site?.originStatus)
+        if readHost {
+            let reading = await probes.linuxHost(includeStats: readStats)
+            let held = heldHost.update(reading, at: Date())
+            if let host = held.value {
+                next.containers = host.containers
+                next.tunnel = host.tunnel
+                next.bridges = host.bridges
+                next.ollama = host.ollama
+                next.site?.originStatus = host.originStatus
+                next.unreadable = (host.containers == nil ? [.containers] : []) + (host.bridges == nil ? [.bridges] : [])
+                externalBusy = host.busy
+            } else {
+                next.containers = nil
+                next.tunnel = nil
+                next.bridges = nil
+                next.ollama = nil
+                next.site?.originStatus = nil
+                // Uptime, memory and the host's free space came from the host too, so they go with it.
+                next.stats = nil
+                next.unreadable = held.unreadable ? [.host] : []
+                externalBusy = false
+            }
+            if let stats = reading?.stats {
+                next.stats = stats
+                lastStatsRead = Date()
+            }
+            if (reading == nil) != !lastProcessReadSucceeded {
+                BarLog.write(
+                    reading == nil ? "warn" : "info", "probe.linux_host_changed", loc: "AppModel.pollLinuxHost",
+                    ctx: ["readable": "\(reading != nil)"]
+                )
+            }
+            lastProcessRead = pollStarted
+            lastProcessReadSucceeded = reading != nil
+            siteOKAtProcessRead = site.publicOK
+        }
+        next.store = storeState
         snapshot = next
         lastChecked = Date()
         now = Date()

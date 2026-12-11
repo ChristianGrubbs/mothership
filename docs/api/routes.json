@@ -1075,6 +1075,26 @@
         "source": "packages/Mothership/Admin/src/Http/Controllers/Settings/UserController.php"
     },
     {
+        "id": "DELETE * /api/v1/rest/assets/upload/chunks/{uuid}",
+        "method": "DELETE",
+        "domain": "*",
+        "uri": "/api/v1/rest/assets/upload/chunks/{uuid}",
+        "name": "admin.api.dam.assets.chunk_upload.cancel",
+        "action": "Mothership\\DAM\\Http\\Controllers\\API\\Asset\\ChunkUploadController@cancel",
+        "middleware": [
+            "api",
+            "auth:api",
+            "api.scope",
+            "accept.json",
+            "request.locale"
+        ],
+        "wheres": {
+            "id": "[0-9]+",
+            "uuid": "[\\da-fA-F]{8}-[\\da-fA-F]{4}-[\\da-fA-F]{4}-[\\da-fA-F]{4}-[\\da-fA-F]{12}"
+        },
+        "source": "packages/Mothership/DAM/src/Http/Controllers/Asset/ChunkUploadController.php"
+    },
+    {
         "id": "DELETE * /api/v1/rest/assets/{asset}/files/{file}",
         "method": "DELETE",
         "domain": "*",
@@ -7849,6 +7869,26 @@
         "source": "packages/Mothership/DAM/src/Http/Controllers/API/Asset/AssetController.php"
     },
     {
+        "id": "GET * /api/v1/rest/assets/upload/chunks/{uuid}",
+        "method": "GET",
+        "domain": "*",
+        "uri": "/api/v1/rest/assets/upload/chunks/{uuid}",
+        "name": "admin.api.dam.assets.chunk_upload.status",
+        "action": "Mothership\\DAM\\Http\\Controllers\\API\\Asset\\ChunkUploadController@status",
+        "middleware": [
+            "api",
+            "auth:api",
+            "api.scope",
+            "accept.json",
+            "request.locale"
+        ],
+        "wheres": {
+            "id": "[0-9]+",
+            "uuid": "[\\da-fA-F]{8}-[\\da-fA-F]{4}-[\\da-fA-F]{4}-[\\da-fA-F]{4}-[\\da-fA-F]{12}"
+        },
+        "source": "packages/Mothership/DAM/src/Http/Controllers/Asset/ChunkUploadController.php"
+    },
+    {
         "id": "GET * /api/v1/rest/assets/{asset}/attachments/{attachment}/revisions",
         "method": "GET",
         "domain": "*",
@@ -9078,6 +9118,25 @@
         "source": "packages/Mothership/DAM/src/Http/Controllers/API/Asset/LibraryController.php"
     },
     {
+        "id": "GET * /api/v1/rest/library/favorites",
+        "method": "GET",
+        "domain": "*",
+        "uri": "/api/v1/rest/library/favorites",
+        "name": "admin.api.dam.library.favorites",
+        "action": "Mothership\\DAM\\Http\\Controllers\\API\\Asset\\LibraryController@favorites",
+        "middleware": [
+            "api",
+            "auth:api",
+            "api.scope",
+            "accept.json",
+            "request.locale"
+        ],
+        "wheres": {
+            "id": "[0-9]+"
+        },
+        "source": "packages/Mothership/DAM/src/Http/Controllers/API/Asset/LibraryController.php"
+    },
+    {
         "id": "GET * /api/v1/rest/linked-resource/{id}",
         "method": "GET",
         "domain": "*",
@@ -9710,6 +9769,47 @@
             "id": "[0-9]+"
         },
         "source": "packages/Mothership/DAM/src/Http/Controllers/API/Asset/UploadRequestController.php"
+    },
+    {
+        "id": "GET * /api/v1/rest/vectorizations/{vectorization}",
+        "method": "GET",
+        "domain": "*",
+        "uri": "/api/v1/rest/vectorizations/{vectorization}",
+        "name": "admin.api.dam.vectorizations.show",
+        "action": "Mothership\\DAM\\Http\\Controllers\\API\\Asset\\VectorizationController@show",
+        "middleware": [
+            "api",
+            "auth:api",
+            "api.scope",
+            "accept.json",
+            "request.locale"
+        ],
+        "wheres": {
+            "id": "[0-9]+",
+            "vectorization": "[\\da-fA-F]{8}-[\\da-fA-F]{4}-[\\da-fA-F]{4}-[\\da-fA-F]{4}-[\\da-fA-F]{12}"
+        },
+        "source": "packages/Mothership/DAM/src/Http/Controllers/API/Asset/VectorizationController.php"
+    },
+    {
+        "id": "GET * /api/v1/rest/vectorizations/{vectorization}/{format}",
+        "method": "GET",
+        "domain": "*",
+        "uri": "/api/v1/rest/vectorizations/{vectorization}/{format}",
+        "name": "admin.api.dam.vectorizations.file",
+        "action": "Mothership\\DAM\\Http\\Controllers\\API\\Asset\\VectorizationController@file",
+        "middleware": [
+            "api",
+            "auth:api",
+            "api.scope",
+            "accept.json",
+            "request.locale"
+        ],
+        "wheres": {
+            "id": "[0-9]+",
+            "vectorization": "[\\da-fA-F]{8}-[\\da-fA-F]{4}-[\\da-fA-F]{4}-[\\da-fA-F]{4}-[\\da-fA-F]{12}",
+            "format": "svg|pdf"
+        },
+        "source": "packages/Mothership/DAM/src/Http/Controllers/API/Asset/VectorizationController.php"
     },
     {
         "id": "GET * /app-url-guard/check",
@@ -16300,6 +16400,26 @@
         "source": "packages/Mothership/DAM/src/Http/Controllers/API/Asset/AssetController.php"
     },
     {
+        "id": "HEAD * /api/v1/rest/assets/upload/chunks/{uuid}",
+        "method": "HEAD",
+        "domain": "*",
+        "uri": "/api/v1/rest/assets/upload/chunks/{uuid}",
+        "name": "admin.api.dam.assets.chunk_upload.status",
+        "action": "Mothership\\DAM\\Http\\Controllers\\API\\Asset\\ChunkUploadController@status",
+        "middleware": [
+            "api",
+            "auth:api",
+            "api.scope",
+            "accept.json",
+            "request.locale"
+        ],
+        "wheres": {
+            "id": "[0-9]+",
+            "uuid": "[\\da-fA-F]{8}-[\\da-fA-F]{4}-[\\da-fA-F]{4}-[\\da-fA-F]{4}-[\\da-fA-F]{12}"
+        },
+        "source": "packages/Mothership/DAM/src/Http/Controllers/Asset/ChunkUploadController.php"
+    },
+    {
         "id": "HEAD * /api/v1/rest/assets/{asset}/attachments/{attachment}/revisions",
         "method": "HEAD",
         "domain": "*",
@@ -17529,6 +17649,25 @@
         "source": "packages/Mothership/DAM/src/Http/Controllers/API/Asset/LibraryController.php"
     },
     {
+        "id": "HEAD * /api/v1/rest/library/favorites",
+        "method": "HEAD",
+        "domain": "*",
+        "uri": "/api/v1/rest/library/favorites",
+        "name": "admin.api.dam.library.favorites",
+        "action": "Mothership\\DAM\\Http\\Controllers\\API\\Asset\\LibraryController@favorites",
+        "middleware": [
+            "api",
+            "auth:api",
+            "api.scope",
+            "accept.json",
+            "request.locale"
+        ],
+        "wheres": {
+            "id": "[0-9]+"
+        },
+        "source": "packages/Mothership/DAM/src/Http/Controllers/API/Asset/LibraryController.php"
+    },
+    {
         "id": "HEAD * /api/v1/rest/linked-resource/{id}",
         "method": "HEAD",
         "domain": "*",
@@ -18161,6 +18300,47 @@
             "id": "[0-9]+"
         },
         "source": "packages/Mothership/DAM/src/Http/Controllers/API/Asset/UploadRequestController.php"
+    },
+    {
+        "id": "HEAD * /api/v1/rest/vectorizations/{vectorization}",
+        "method": "HEAD",
+        "domain": "*",
+        "uri": "/api/v1/rest/vectorizations/{vectorization}",
+        "name": "admin.api.dam.vectorizations.show",
+        "action": "Mothership\\DAM\\Http\\Controllers\\API\\Asset\\VectorizationController@show",
+        "middleware": [
+            "api",
+            "auth:api",
+            "api.scope",
+            "accept.json",
+            "request.locale"
+        ],
+        "wheres": {
+            "id": "[0-9]+",
+            "vectorization": "[\\da-fA-F]{8}-[\\da-fA-F]{4}-[\\da-fA-F]{4}-[\\da-fA-F]{4}-[\\da-fA-F]{12}"
+        },
+        "source": "packages/Mothership/DAM/src/Http/Controllers/API/Asset/VectorizationController.php"
+    },
+    {
+        "id": "HEAD * /api/v1/rest/vectorizations/{vectorization}/{format}",
+        "method": "HEAD",
+        "domain": "*",
+        "uri": "/api/v1/rest/vectorizations/{vectorization}/{format}",
+        "name": "admin.api.dam.vectorizations.file",
+        "action": "Mothership\\DAM\\Http\\Controllers\\API\\Asset\\VectorizationController@file",
+        "middleware": [
+            "api",
+            "auth:api",
+            "api.scope",
+            "accept.json",
+            "request.locale"
+        ],
+        "wheres": {
+            "id": "[0-9]+",
+            "vectorization": "[\\da-fA-F]{8}-[\\da-fA-F]{4}-[\\da-fA-F]{4}-[\\da-fA-F]{4}-[\\da-fA-F]{12}",
+            "format": "svg|pdf"
+        },
+        "source": "packages/Mothership/DAM/src/Http/Controllers/API/Asset/VectorizationController.php"
     },
     {
         "id": "HEAD * /app-url-guard/check",
@@ -21080,6 +21260,23 @@
         "source": "packages/Mothership/DAM/src/Http/Controllers/Asset/AssetMergeController.php"
     },
     {
+        "id": "POST * /admin/dam/assets/{asset}/merge/preview",
+        "method": "POST",
+        "domain": "*",
+        "uri": "/admin/dam/assets/{asset}/merge/preview",
+        "name": "admin.dam.assets.merges.preview",
+        "action": "Mothership\\DAM\\Http\\Controllers\\Asset\\AssetMergeController@preview",
+        "middleware": [
+            "web",
+            "admin",
+            "dam"
+        ],
+        "wheres": {
+            "asset": "[0-9]+"
+        },
+        "source": "packages/Mothership/DAM/src/Http/Controllers/Asset/AssetMergeController.php"
+    },
+    {
         "id": "POST * /admin/dam/assets/{asset}/merges/{merge}/finalize",
         "method": "POST",
         "domain": "*",
@@ -23559,6 +23756,45 @@
         "source": "packages/Mothership/DAM/src/Http/Controllers/API/Asset/AssetController.php"
     },
     {
+        "id": "POST * /api/v1/rest/assets/upload/chunks",
+        "method": "POST",
+        "domain": "*",
+        "uri": "/api/v1/rest/assets/upload/chunks",
+        "name": "admin.api.dam.assets.chunk_upload.initialize",
+        "action": "Mothership\\DAM\\Http\\Controllers\\API\\Asset\\ChunkUploadController@initialize",
+        "middleware": [
+            "api",
+            "auth:api",
+            "api.scope",
+            "accept.json",
+            "request.locale"
+        ],
+        "wheres": {
+            "id": "[0-9]+"
+        },
+        "source": "packages/Mothership/DAM/src/Http/Controllers/API/Asset/ChunkUploadController.php"
+    },
+    {
+        "id": "POST * /api/v1/rest/assets/upload/chunks/{uuid}/complete",
+        "method": "POST",
+        "domain": "*",
+        "uri": "/api/v1/rest/assets/upload/chunks/{uuid}/complete",
+        "name": "admin.api.dam.assets.chunk_upload.complete",
+        "action": "Mothership\\DAM\\Http\\Controllers\\API\\Asset\\ChunkUploadController@complete",
+        "middleware": [
+            "api",
+            "auth:api",
+            "api.scope",
+            "accept.json",
+            "request.locale"
+        ],
+        "wheres": {
+            "id": "[0-9]+",
+            "uuid": "[\\da-fA-F]{8}-[\\da-fA-F]{4}-[\\da-fA-F]{4}-[\\da-fA-F]{4}-[\\da-fA-F]{12}"
+        },
+        "source": "packages/Mothership/DAM/src/Http/Controllers/Asset/ChunkUploadController.php"
+    },
+    {
         "id": "POST * /api/v1/rest/assets/{asset}/attachments/{attachment}/promote",
         "method": "POST",
         "domain": "*",
@@ -23867,6 +24103,27 @@
             "asset": "[0-9]+"
         },
         "source": "packages/Mothership/DAM/src/Http/Controllers/API/Asset/DuplicateController.php"
+    },
+    {
+        "id": "POST * /api/v1/rest/assets/{asset}/vectorize",
+        "method": "POST",
+        "domain": "*",
+        "uri": "/api/v1/rest/assets/{asset}/vectorize",
+        "name": "admin.api.dam.assets.vectorize",
+        "action": "Mothership\\DAM\\Http\\Controllers\\API\\Asset\\VectorizationController@storeForAsset",
+        "middleware": [
+            "api",
+            "auth:api",
+            "api.scope",
+            "accept.json",
+            "request.locale",
+            "throttle:10,1"
+        ],
+        "wheres": {
+            "id": "[0-9]+",
+            "asset": "[0-9]+"
+        },
+        "source": "packages/Mothership/DAM/src/Http/Controllers/API/Asset/VectorizationController.php"
     },
     {
         "id": "POST * /api/v1/rest/assets/{asset}/video-proxy/retry",
@@ -24554,6 +24811,196 @@
         "source": "packages/Mothership/DAM/src/Http/Controllers/Organization/LibraryLabelController.php"
     },
     {
+        "id": "POST * /api/v1/rest/library/tools/create_folder",
+        "method": "POST",
+        "domain": "*",
+        "uri": "/api/v1/rest/library/tools/create_folder",
+        "name": "admin.api.dam.library_tools.create_folder",
+        "action": "Mothership\\DAM\\Http\\Controllers\\API\\Library\\LibraryToolController@call",
+        "middleware": [
+            "api",
+            "auth:api",
+            "api.scope",
+            "accept.json",
+            "request.locale"
+        ],
+        "wheres": {
+            "id": "[0-9]+"
+        },
+        "source": "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php"
+    },
+    {
+        "id": "POST * /api/v1/rest/library/tools/fetch",
+        "method": "POST",
+        "domain": "*",
+        "uri": "/api/v1/rest/library/tools/fetch",
+        "name": "admin.api.dam.library_tools.fetch",
+        "action": "Mothership\\DAM\\Http\\Controllers\\API\\Library\\LibraryToolController@call",
+        "middleware": [
+            "api",
+            "auth:api",
+            "api.scope",
+            "accept.json",
+            "request.locale"
+        ],
+        "wheres": {
+            "id": "[0-9]+"
+        },
+        "source": "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php"
+    },
+    {
+        "id": "POST * /api/v1/rest/library/tools/get_asset",
+        "method": "POST",
+        "domain": "*",
+        "uri": "/api/v1/rest/library/tools/get_asset",
+        "name": "admin.api.dam.library_tools.get_asset",
+        "action": "Mothership\\DAM\\Http\\Controllers\\API\\Library\\LibraryToolController@call",
+        "middleware": [
+            "api",
+            "auth:api",
+            "api.scope",
+            "accept.json",
+            "request.locale"
+        ],
+        "wheres": {
+            "id": "[0-9]+"
+        },
+        "source": "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php"
+    },
+    {
+        "id": "POST * /api/v1/rest/library/tools/list_folders",
+        "method": "POST",
+        "domain": "*",
+        "uri": "/api/v1/rest/library/tools/list_folders",
+        "name": "admin.api.dam.library_tools.list_folders",
+        "action": "Mothership\\DAM\\Http\\Controllers\\API\\Library\\LibraryToolController@call",
+        "middleware": [
+            "api",
+            "auth:api",
+            "api.scope",
+            "accept.json",
+            "request.locale"
+        ],
+        "wheres": {
+            "id": "[0-9]+"
+        },
+        "source": "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php"
+    },
+    {
+        "id": "POST * /api/v1/rest/library/tools/list_stack",
+        "method": "POST",
+        "domain": "*",
+        "uri": "/api/v1/rest/library/tools/list_stack",
+        "name": "admin.api.dam.library_tools.list_stack",
+        "action": "Mothership\\DAM\\Http\\Controllers\\API\\Library\\LibraryToolController@call",
+        "middleware": [
+            "api",
+            "auth:api",
+            "api.scope",
+            "accept.json",
+            "request.locale"
+        ],
+        "wheres": {
+            "id": "[0-9]+"
+        },
+        "source": "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php"
+    },
+    {
+        "id": "POST * /api/v1/rest/library/tools/save",
+        "method": "POST",
+        "domain": "*",
+        "uri": "/api/v1/rest/library/tools/save",
+        "name": "admin.api.dam.library_tools.save",
+        "action": "Mothership\\DAM\\Http\\Controllers\\API\\Library\\LibraryToolController@call",
+        "middleware": [
+            "api",
+            "auth:api",
+            "api.scope",
+            "accept.json",
+            "request.locale"
+        ],
+        "wheres": {
+            "id": "[0-9]+"
+        },
+        "source": "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php"
+    },
+    {
+        "id": "POST * /api/v1/rest/library/tools/search",
+        "method": "POST",
+        "domain": "*",
+        "uri": "/api/v1/rest/library/tools/search",
+        "name": "admin.api.dam.library_tools.search",
+        "action": "Mothership\\DAM\\Http\\Controllers\\API\\Library\\LibraryToolController@call",
+        "middleware": [
+            "api",
+            "auth:api",
+            "api.scope",
+            "accept.json",
+            "request.locale"
+        ],
+        "wheres": {
+            "id": "[0-9]+"
+        },
+        "source": "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php"
+    },
+    {
+        "id": "POST * /api/v1/rest/library/tools/update",
+        "method": "POST",
+        "domain": "*",
+        "uri": "/api/v1/rest/library/tools/update",
+        "name": "admin.api.dam.library_tools.update",
+        "action": "Mothership\\DAM\\Http\\Controllers\\API\\Library\\LibraryToolController@call",
+        "middleware": [
+            "api",
+            "auth:api",
+            "api.scope",
+            "accept.json",
+            "request.locale"
+        ],
+        "wheres": {
+            "id": "[0-9]+"
+        },
+        "source": "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php"
+    },
+    {
+        "id": "POST * /api/v1/rest/library/tools/vectorization",
+        "method": "POST",
+        "domain": "*",
+        "uri": "/api/v1/rest/library/tools/vectorization",
+        "name": "admin.api.dam.library_tools.vectorization",
+        "action": "Mothership\\DAM\\Http\\Controllers\\API\\Library\\LibraryToolController@call",
+        "middleware": [
+            "api",
+            "auth:api",
+            "api.scope",
+            "accept.json",
+            "request.locale"
+        ],
+        "wheres": {
+            "id": "[0-9]+"
+        },
+        "source": "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php"
+    },
+    {
+        "id": "POST * /api/v1/rest/library/tools/vectorize",
+        "method": "POST",
+        "domain": "*",
+        "uri": "/api/v1/rest/library/tools/vectorize",
+        "name": "admin.api.dam.library_tools.vectorize",
+        "action": "Mothership\\DAM\\Http\\Controllers\\API\\Library\\LibraryToolController@call",
+        "middleware": [
+            "api",
+            "auth:api",
+            "api.scope",
+            "accept.json",
+            "request.locale"
+        ],
+        "wheres": {
+            "id": "[0-9]+"
+        },
+        "source": "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php"
+    },
+    {
         "id": "POST * /api/v1/rest/locales",
         "method": "POST",
         "domain": "*",
@@ -25184,6 +25631,26 @@
             "id": "[0-9]+"
         },
         "source": "packages/Mothership/DAM/src/Http/Controllers/API/Asset/UploadRequestController.php"
+    },
+    {
+        "id": "POST * /api/v1/rest/vectorizations",
+        "method": "POST",
+        "domain": "*",
+        "uri": "/api/v1/rest/vectorizations",
+        "name": "admin.api.dam.vectorizations.store",
+        "action": "Mothership\\DAM\\Http\\Controllers\\API\\Asset\\VectorizationController@store",
+        "middleware": [
+            "api",
+            "auth:api",
+            "api.scope",
+            "accept.json",
+            "request.locale",
+            "throttle:10,1"
+        ],
+        "wheres": {
+            "id": "[0-9]+"
+        },
+        "source": "packages/Mothership/DAM/src/Http/Controllers/API/Asset/VectorizationController.php"
     },
     {
         "id": "POST * /broadcasting/auth",
@@ -26561,6 +27028,27 @@
             "id": "[0-9]+"
         },
         "source": "packages/Mothership/DAM/src/Http/Controllers/API/Asset/AssetController.php"
+    },
+    {
+        "id": "PUT * /api/v1/rest/assets/upload/chunks/{uuid}/{index}",
+        "method": "PUT",
+        "domain": "*",
+        "uri": "/api/v1/rest/assets/upload/chunks/{uuid}/{index}",
+        "name": "admin.api.dam.assets.chunk_upload.store",
+        "action": "Mothership\\DAM\\Http\\Controllers\\API\\Asset\\ChunkUploadController@store",
+        "middleware": [
+            "api",
+            "auth:api",
+            "api.scope",
+            "accept.json",
+            "request.locale"
+        ],
+        "wheres": {
+            "id": "[0-9]+",
+            "uuid": "[\\da-fA-F]{8}-[\\da-fA-F]{4}-[\\da-fA-F]{4}-[\\da-fA-F]{4}-[\\da-fA-F]{12}",
+            "index": "[0-9]+"
+        },
+        "source": "packages/Mothership/DAM/src/Http/Controllers/Asset/ChunkUploadController.php"
     },
     {
         "id": "PUT * /api/v1/rest/assets/{asset}/attachments/order",

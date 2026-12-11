@@ -40,6 +40,7 @@ class ChunkUpload extends Model
         'relative_path',
         'preserve_root',
         'create_only',
+        'check_content',
         'expected_bytes',
         'source_modified_ms',
         'source_fingerprint',
@@ -64,6 +65,7 @@ class ChunkUpload extends Model
     protected $casts = [
         'preserve_root'       => 'boolean',
         'create_only'         => 'boolean',
+        'check_content'       => 'boolean',
         'expected_bytes'      => 'integer',
         'source_modified_ms'  => 'integer',
         'chunk_bytes'         => 'integer',

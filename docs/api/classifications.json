@@ -7430,6 +7430,15 @@
     "reviewed": true
   },
   {
+    "id": "HEAD * /api/v1/rest/assets/upload/chunks/{uuid}",
+    "kind": "head-alias",
+    "reason": "Laravel HEAD alias; see corresponding GET identity.",
+    "sources": [
+      "packages/Mothership/DAM/src/Http/Controllers/Asset/ChunkUploadController.php"
+    ],
+    "reviewed": true
+  },
+  {
     "id": "HEAD * /api/v1/rest/assets/{asset}/attachments/{attachment}/revisions",
     "kind": "head-alias",
     "reason": "Laravel HEAD alias; see corresponding GET identity.",
@@ -7988,6 +7997,15 @@
     "reviewed": true
   },
   {
+    "id": "HEAD * /api/v1/rest/library/favorites",
+    "kind": "head-alias",
+    "reason": "Laravel HEAD alias; see corresponding GET identity.",
+    "sources": [
+      "packages/Mothership/DAM/src/Http/Controllers/API/Asset/LibraryController.php"
+    ],
+    "reviewed": true
+  },
+  {
     "id": "HEAD * /api/v1/rest/linked-resource/{id}",
     "kind": "head-alias",
     "reason": "Laravel HEAD alias; see corresponding GET identity.",
@@ -8281,6 +8299,24 @@
     "reason": "Laravel HEAD alias; see corresponding GET identity.",
     "sources": [
       "packages/Mothership/DAM/src/Http/Controllers/API/Asset/UploadRequestController.php"
+    ],
+    "reviewed": true
+  },
+  {
+    "id": "HEAD * /api/v1/rest/vectorizations/{vectorization}",
+    "kind": "head-alias",
+    "reason": "Laravel HEAD alias; see corresponding GET identity.",
+    "sources": [
+      "packages/Mothership/DAM/src/Http/Controllers/API/Asset/VectorizationController.php"
+    ],
+    "reviewed": true
+  },
+  {
+    "id": "HEAD * /api/v1/rest/vectorizations/{vectorization}/{format}",
+    "kind": "head-alias",
+    "reason": "Laravel HEAD alias; see corresponding GET identity.",
+    "sources": [
+      "packages/Mothership/DAM/src/Http/Controllers/API/Asset/VectorizationController.php"
     ],
     "reviewed": true
   },
@@ -9736,6 +9772,15 @@
   },
   {
     "id": "POST * /admin/dam/assets/{asset}/merge",
+    "kind": "internal",
+    "reason": "Browser/session, installer or framework implementation interface; not a supported bearer integration operation. Actual middleware remains in the route inventory.",
+    "sources": [
+      "packages/Mothership/DAM/src/Http/Controllers/Asset/AssetMergeController.php"
+    ],
+    "reviewed": true
+  },
+  {
+    "id": "POST * /admin/dam/assets/{asset}/merge/preview",
     "kind": "internal",
     "reason": "Browser/session, installer or framework implementation interface; not a supported bearer integration operation. Actual middleware remains in the route inventory.",
     "sources": [

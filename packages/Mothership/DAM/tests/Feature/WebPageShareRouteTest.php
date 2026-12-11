@@ -62,6 +62,7 @@ function sharePageUrl(Share $share, string $path = ''): string
 
 it('serves a shared web page with the public policy, no cookie, entry no-store, siblings cached', function () {
     $asset = sharedWebAsset();
+    $asset->update(['availability' => Asset::AVAILABILITY_DRAFT]);
     $share = Share::factory()->forAsset($asset->id)->create();
 
     $entry = getRawUrl(sharePageUrl($share).'/');
@@ -254,6 +255,7 @@ function sharedMemberUrl(Asset $asset, array $member, Share $share, string $path
 
 it('serves each shared member from its own pinned page, sandboxed and without capture, download or write access', function () {
     [$asset, $members] = sharedMemberStack($this);
+    $asset->update(['availability' => Asset::AVAILABILITY_DRAFT]);
     $share = Share::factory()->forAsset($asset->id)->create(['allow_download' => false]);
     $meta = $asset->meta_data;
 

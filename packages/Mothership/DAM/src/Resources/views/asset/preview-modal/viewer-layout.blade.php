@@ -21,6 +21,9 @@
 <style>
     [data-dam-preview-tools] { display: contents; }
     [data-dam-nav-glyph], [data-dam-compact-icon] { display: none; }
+    [data-dam-tabletop-copy-asset-info] { display: none; }
+    html[data-fold="rows"] [data-dam-tabletop-copy-asset-info] { display: inline-flex; }
+    html[data-fold="rows"] [data-dam-copy-asset-info] { display: none; }
 
     @media (max-width: 1023px), (max-height: 600px) {
         section[data-dam-preview-dialog] {

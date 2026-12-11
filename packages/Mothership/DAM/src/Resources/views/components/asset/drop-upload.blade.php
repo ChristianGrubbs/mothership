@@ -368,8 +368,11 @@
                                     <p class="text-sm font-medium text-gray-800 dark:text-gray-100 truncate leading-snug">@{{ job.name }}</p>
                                     <p v-if="job.status === 'error'" class="text-xs text-red-500 dark:text-red-400 truncate leading-snug" :title="job.error" data-dam-job-error>@{{ job.error }}</p>
                                     <p v-else-if="job.status === 'interrupted'" class="text-xs text-amber-500 dark:text-amber-400 truncate leading-snug" :title="job.error || i18n.interruptedJob">@{{ job.error || i18n.interruptedJob }}</p>
-                                    <p v-else-if="job.delayed && (job.phase === 'queued' || job.phase === 'assembling')" class="text-xs text-amber-600 dark:text-amber-300 truncate leading-snug" :title="i18n.delayed" data-dam-job-delayed>@{{ i18n.delayed }}</p>
-                                    <p v-else-if="job.phase === 'queued' || job.phase === 'assembling'" class="text-xs text-primary-500 dark:text-primary-300 truncate leading-snug">@{{ i18n[job.phase] }}</p>
+                                    <p v-else-if="['queued', 'assembling', 'publishing'].includes(job.phase)" class="text-xs truncate leading-snug"
+                                        :class="job.delayed ? 'text-amber-600 dark:text-amber-300' : 'text-primary-500 dark:text-primary-300'"
+                                        :title="job.delayed ? i18n.delayed : null"
+                                        :data-dam-job-delayed="job.delayed ? '' : null"
+                                    >@{{ job.delayed && job.phase !== 'publishing' ? i18n.delayed : i18n[job.phase] }}</p>
                                     <p v-else-if="job.publishedNote" class="text-xs text-gray-500 dark:text-gray-400 truncate leading-snug" :title="job.publishedNote" data-dam-upload-published>@{{ job.publishedNote }}</p>
                                     <p v-else-if="job.parentPath" class="text-xs text-gray-400 dark:text-gray-500 truncate leading-snug">@{{ job.parentPath }}</p>
                                     <div v-else-if="job.status === 'uploading'" class="mt-1 h-1 bg-gray-200 dark:bg-cherry-600 rounded-full overflow-hidden">
@@ -510,6 +513,7 @@
                         delayed:             @js(trans('dam::app.admin.dam.index.upload-session.delayed')),
                         failedCount:         @js(trans('dam::app.admin.dam.upload.failed-count')),
                         assembling:          @js(trans('dam::app.admin.dam.index.upload-session.assembling')),
+                        publishing:          @js(trans('dam::app.admin.dam.index.upload-session.publishing')),
                         failed:              @js(trans('dam::app.admin.dam.index.upload-session.failed')),
                         completed:           @js(trans('dam::app.admin.dam.index.upload-session.completed')),
                         createFolderFailed:  @js(trans('dam::app.admin.dam.index.upload-session.create-folder-failed')),
@@ -1051,7 +1055,10 @@
                         retryAttempts: DAM_CHUNK_RETRIES,
                         onProgress: progress => {
                             if (progress.upload) this.rememberUpload(job, progress.upload);
-                            job.phase = progress.state;
+                            job.phase = progress.state === 'assembling' && progress.totalBytes > 0
+                                && progress.finalizationBytes >= progress.totalBytes
+                                ? 'publishing'
+                                : progress.state;
                             // Final processing runs on the queue worker; while it is down a file would sit at
                             // "Queued" forever, so after a while it says the delay is not the user's problem.
                             if (progress.state === 'queued' || progress.state === 'assembling') {
@@ -1556,10 +1563,9 @@
                     return this.stackZoneAvailable && !! r
                         && e.clientY >= r.top + r.height * 0.75 && e.clientY <= r.top + r.height;
                 },
-                // A card armed as a thumbnail target (v-dam-custom-thumbnail-drop) marks the event, so
-                // the upload overlay steps aside only while the drop would really set a thumbnail.
+                // A thumbnail target marks the event so the folder upload overlay steps aside.
                 onDragOver(e) {
-                    const targeted = !! e.damCustomThumbnailArmed;
+                    const targeted = !! e.damCustomThumbnailTargeted;
                     if (targeted !== this.thumbnailTargeted) { this.thumbnailTargeted = targeted; this.positionHint(); }
                     this.stackZoneHot = this.inStackZone(e);
                 },

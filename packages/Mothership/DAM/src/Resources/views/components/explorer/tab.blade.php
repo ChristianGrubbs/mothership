@@ -63,7 +63,17 @@
             />
             @endif
 
-            <v-dam-explorer-view-toggle :model-value="viewMode" @update:model-value="setView($event)"></v-dam-explorer-view-toggle>
+            <label v-if="viewMode === 'grid'" class="ml-auto flex shrink-0 items-center gap-2 whitespace-nowrap text-xs text-gray-600 dark:text-gray-300">
+                <span>@lang('dam::app.admin.explorer.view.tile-size')</span>
+                <input type="range" min="50" max="150" step="5"
+                    :value="tileSize" :aria-valuetext="`${tileSize}%`"
+                    v-on:input="tileSize = $event.target.valueAsNumber" v-on:change="saveTileSize"
+                    class="dam-tile-size-slider h-8 w-20 cursor-ew-resize accent-primary-600 focus-visible:rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-600 dark:accent-primary-400 min-[1024px]:w-28"
+                    data-explorer-tile-size>
+            </label>
+            <div class="shrink-0" :class="viewMode === 'list' ? 'ml-auto' : ''">
+                <v-dam-explorer-view-toggle :model-value="viewMode" @update:model-value="setView($event)"></v-dam-explorer-view-toggle>
+            </div>
 
             {{-- Occasional actions wait here, so the row keeps to where you are and what you can add. --}}
             <div class="shrink-0" data-explorer-more>
@@ -301,6 +311,7 @@
                     :class="{ 'flex-1': ! block.grouped }"
                     :directories="block.dirs"
                     :assets="block.assets"
+                    :tile-size="tileSize"
                     :result-total="block.grouped ? null : (meta?.total_assets ?? null)"
                     :result-offset="block.grouped ? 0 : ((meta?.current_page ?? 1) - 1) * (meta?.per_page ?? perPage)"
                     :search-smart="search && ! similarTo ? smartSearch : null"
@@ -428,6 +439,7 @@ app.component('v-dam-tab', {
         initialScope:       { type: String, default: 'directory' },
         initialMediaType:   { type: String, default: 'all' },
         clearSavedFilters:  { type: Boolean, default: false },
+        initialRecent:      { type: Boolean, default: false },
         initialViewMode:    { type: String, default: 'grid' },
         initialPage:        { type: Number, default: 1 },
         // null = the tab never chose a size, so the remembered global preference applies; a saved 50 is a choice.
@@ -454,7 +466,11 @@ app.component('v-dam-tab', {
             const remembered = Number(localStorage.getItem('dam_explorer_per_page'));
             if ([50, 100, 150, 200, 250].includes(remembered)) storedPerPage = remembered;
         } catch {}
-        const [initialSortBy, initialSortOrder] = window.MothershipLibraryNavigation.resolveSort(storedSort).split(':');
+        let storedTileSize;
+        try { storedTileSize = localStorage.getItem('dam_explorer_tile_size'); } catch {}
+        const rememberedTileSize = {small: 55, medium: 100, large: 140}[storedTileSize] ?? Number(storedTileSize);
+        const sort = this.initialRecent ? 'created_at:desc' : window.MothershipLibraryNavigation.resolveSort(storedSort);
+        const [initialSortBy, initialSortOrder] = sort.split(':');
         return {
             // P4a (D9): every active typed field, for the bulk "Edit fields" action (editors only).
             fieldDefinitions: @json(bouncer()->hasPermission('dam.asset.update') ? app(\Mothership\DAM\Services\MetadataFields\FieldValues::class)->activeFields()->map->toDefinition()->values()->all() : []),
@@ -479,6 +495,7 @@ app.component('v-dam-tab', {
             searchInput:  this.initialSearch,
             search:       this.initialSearch,
             viewMode:     storedView || this.initialViewMode,
+            tileSize:     rememberedTileSize >= 50 && rememberedTileSize <= 150 && rememberedTileSize % 5 === 0 ? rememberedTileSize : 100,
             groupBy:      storedGroupBy === 'stack' ? 'stack' : '',
             // VIS-11: on a phone the media chips and the sort/filter row sit behind one "Filter & sort" button.
             phoneFiltersOpen: false,
@@ -2084,6 +2101,10 @@ app.component('v-dam-tab', {
             this.viewMode = mode;
             try { localStorage.setItem('dam_explorer_view_mode', mode); } catch {}
             this.sync();
+        },
+
+        saveTileSize() {
+            try { localStorage.setItem('dam_explorer_tile_size', String(this.tileSize)); } catch {}
         },
 
         findAppliedColumn(columnIndex) {

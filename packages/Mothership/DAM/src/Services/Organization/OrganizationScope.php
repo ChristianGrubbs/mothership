@@ -25,7 +25,27 @@ final class OrganizationScope
         public readonly ?Label $label = null,
         public readonly ?SavedSearch $section = null,
         public readonly bool $matchesNothing = false,
+        public readonly ?int $favoritesOf = null,
     ) {}
+
+    /**
+     * The same scope narrowed to another admin's favorites (GET library/favorites, after SharedFavorites allowed it).
+     * Access is still the viewer's: only files the viewer may list can match.
+     */
+    public function withFavoritesOf(int $adminId): self
+    {
+        return new self(
+            viewerId: $this->viewerId,
+            labelIds: $this->labelIds,
+            labelsMode: $this->labelsMode,
+            favorites: true,
+            orientation: $this->orientation,
+            label: $this->label,
+            section: $this->section,
+            matchesNothing: $this->matchesNothing,
+            favoritesOf: $adminId,
+        );
+    }
 
     /** Browsing a label, board or section rather than a folder: files only, and a manual order to sort by. */
     public function isContainer(): bool
@@ -54,6 +74,10 @@ final class OrganizationScope
 
         if ($this->section !== null) {
             return ['type' => 'section', 'id' => (int) $this->section->id, 'name' => $this->section->name, 'default_sort' => $this->section->default_sort];
+        }
+
+        if ($this->favoritesOf !== null) {
+            return ['type' => 'favorites', 'admin_id' => $this->favoritesOf];
         }
 
         return null;

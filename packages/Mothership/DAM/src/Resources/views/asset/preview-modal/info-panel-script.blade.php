@@ -74,6 +74,32 @@
         },
 
         methods: {
+            async copyAssetInfo() {
+                const shown = this.previewData;
+                const cover = this.previewVariants?.find(file => file.is_representative);
+                const fileId = shown.variantFileId || cover?.id;
+                const name = shown.variantName || cover?.file_name || shown.file_name;
+                const reference = [
+                    'The Mothership Library',
+                    name ? 'File: ' + JSON.stringify(name) : '',
+                    'asset_id: ' + shown.id,
+                    fileId ? 'file_id: ' + fileId : '',
+                ].filter(Boolean).join('\n');
+
+                try {
+                    await navigator.clipboard.writeText(reference);
+                    this.$emitter.emit('add-flash', {
+                        type: 'success',
+                        message: @js(trans('dam::app.admin.dam.asset.edit.preview-modal.asset-info-copied')),
+                    });
+                } catch (_) {
+                    this.$emitter.emit('add-flash', {
+                        type: 'error',
+                        message: @js(trans('dam::app.admin.dam.asset.edit.preview-modal.info-copy-failed')),
+                    });
+                }
+            },
+
             // A heading or field that belongs to the whole stack says so while one of its other files is on show.
             infoStackLabel(label) {
                 return this.previewData?.variantFileId

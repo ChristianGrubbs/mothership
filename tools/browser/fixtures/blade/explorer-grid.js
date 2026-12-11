@@ -7,6 +7,7 @@ app.component('v-dam-explorer-grid', {
     props: {
         directories:          { type: Array, default: () => [] },
         assets:               { type: Array, default: () => [] },
+        tileSize:             { type: Number, default: 100 },
         isLoading:            { type: Boolean, default: false },
         emptyState:           { type: Object, default: null },
         tabId:                { type: String, required: true },
@@ -31,6 +32,12 @@ app.component('v-dam-explorer-grid', {
             _springTimer: null,
             dropTargetId: null,
         };
+    },
+
+    computed: {
+        tileGridStyle() {
+            return {'--dam-tile-scale': this.tileSize / 100};
+        },
     },
 
     methods: {

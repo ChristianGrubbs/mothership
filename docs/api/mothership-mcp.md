@@ -1,80 +1,255 @@
-# The `mothership` library server (MCP, stdio)
+# The `mothership` library server (MCP)
 
 The Mothership is the asset library and system of record for finished creative work. Local creative tools (Blender, the
 image and video generators, ArtCraft through its own relay, plain scripts) reach it through one MCP server, `mothership`,
-with eight `library_*` tools. The server runs no engines and keeps no sessions: tools make files on this machine, and the
-library keeps them.
+with ten `library_*` tools. The server runs no engines and keeps no sessions: tools make files on the agent's machine, and
+the library keeps them.
 
 It replaced the hosted Craft MCP (`/mcp/craft`, the `craft_*` tools, upload links and the Craft worker) in November 2026.
 
 ## Running it
 
-The server is `php artisan mcp:start mothership`. It speaks MCP over stdin and stdout, has no web route and no sign-in,
-and every call acts as one admin account, named in `.env`. In the deployed stack it lives inside the FPM container, where
-the database and the asset storage are, and agents run on the Mac. Skill Scope therefore registers the Mac launcher as the
-stdio server, never the PHP command:
+The tools exist twice on the server, with one implementation behind both:
+
+- **stdio:** `php artisan mcp:start mothership`. It speaks MCP over stdin and stdout, has no web route and no sign-in,
+  and every call acts as one admin account, named in `.env`. It runs where the app runs.
+- **HTTPS:** `POST /api/v1/rest/library/tools/<tool>` (route names `admin.api.dam.library_tools.<tool>`), one route per
+  tool, behind the REST API's OAuth and scope checks. Each call runs `LibraryTool::perform` and `LibraryOperations`
+  exactly as the stdio server does, as the API key's own admin.
+
+Agent sessions use the HTTPS routes through the local launcher, which Skill Scope registers as the stdio server
+`mothership`, with `MOTHERSHIP_URL` set to the site's address in its environment:
 
 ```bash
-/opt/homebrew/bin/python3 -I -S <deployed checkout>/tools/mcp-launcher/launcher.py
+/usr/bin/python3 -I -S <checkout>/tools/mcp-launcher/launcher.py
 ```
 
-Do not register `container exec ... php artisan mcp:start mothership` directly. A global MCP server runs one copy per open
-agent session. At about 100 MB of PHP per copy and more than 50 sessions, that is more memory than the 4 GB FPM container
-has, and the site goes down with it.
+The checkout needs only `tools/mcp-launcher/` (a sparse checkout is enough). The machine needs no PHP, no SSH and no
+container runtime: the stock `/usr/bin/python3` (3.9 or later) and the Keychain items below are all it uses.
 
-### The Mac launcher
+The container path is retired. The launcher no longer runs `container exec ... php artisan mcp:start mothership` on the
+Mac, and none of its settings remain. Never register the PHP command itself as a global MCP server either: a global server
+runs one copy per open agent session, and at about 100 MB of PHP per copy that is more memory than the app's host has.
 
-`tools/mcp-launcher/launcher.py` uses only the Python standard library.
+### The launcher
 
-- **No PHP until it is needed.** `initialize` and `tools/list` are answered from `tools_manifest.json`. The first
-  `tools/call` starts PHP in the container. PHP stops after 15 idle seconds, and the launcher then restarts itself in place
-  to return to its idle size.
-- **Idle cost.** One idle launcher holds 14.2 MB resident, 7.0 MB of it physical footprint (Python 3.15 on Apple Silicon).
-  It reaches about 24 MB while working.
-- **A cap across the Mac.** At most two PHP servers run at once, across every agent session. Other calls wait their turn
-  for up to two minutes, then get a "busy" refusal they can retry. A session holding a server gives it up after 60 seconds
-  of steady use, so a queued session is not starved.
-- **Worst-case memory in the container.** One server measures about 100 MB, so two typically use about 0.2 GB. The hard
-  ceiling is 1 GB: two servers at PHP's 512 MB `memory_limit`.
-- **Files cross the container boundary as checked copies.** `library_save` copies the Mac file into a private staging folder
-  in the container and `library_fetch` copies the result back, with sha256 verified after each copy. A failed copy leaves no
-  partial file. The rules below for `local_path` and `dest_dir` are enforced on the Mac as well, including `name-2` naming
-  and refusing a `dest_dir` inside The Mothership's `storage/`.
+`tools/mcp-launcher/launcher.py` and `bridge.py` use only the Python standard library.
+
+- **No network until it is needed.** `initialize` and `tools/list` are answered from `tools_manifest.json`. The first
+  `tools/call` loads `bridge.py`. After 15 idle seconds with every call answered, the launcher restarts itself in place to
+  return to its idle size.
+- **Idle cost.** One idle launcher holds 13.6 MB resident, 9.0 MB of it physical footprint, under `/usr/bin/python3`
+  3.9.6 on Apple Silicon (14.0 MB and 6.7 MB under Python 3.15).
+- **Sign-in.** The launcher signs in with the OAuth password grant at `/oauth/token`, using the agent API credentials in
+  the Keychain. The token is kept in the Keychain until 60 seconds before it expires, and a refresh happens under a lock
+  file in `MOTHERSHIP_MCP_STATE_DIR`, so concurrent sessions sign in once. A 401 signs in again once.
+- **Retries.** A dropped connection, a 429, 502 or 504, and a 503 that is not the app's own refusal are tried up to three
+  times in all, waiting for `Retry-After` (at most 30 seconds) or else 1 then 2 seconds. Every tool is safe to retry:
+  `library_save` and `library_vectorize` replay their `request_id`. Redirects are never followed.
+- **Files in.** For `library_save` and `library_vectorize` with `local_path`, the launcher applies the server's rules for
+  `local_path` on this machine, copies the file to a private snapshot, checks the original did not change while it was
+  read, and sends the snapshot as the multipart field `file` with the arguments as the JSON field `arguments`. The file's
+  own name also goes as the JSON field `upload` (`{"name": ...}`), because PHP keeps only the part of an upload's file
+  name after its last `\`; so the saved name is the one the stdio server would use.
+- **Answers cut short.** A 200 whose body breaks off is treated like a dropped connection and sent again, so a save that
+  was applied answers with its replay instead of an error.
+- **Files out.** For `library_fetch` and `library_vectorization` with `format`, the server checks access and the
+  arguments, then answers with the file's bytes and the result in the `X-Library-Result` header (base64 JSON). The
+  launcher then checks `dest_dir` on this machine, streams into a hidden partial file there, verifies size and sha256,
+  and names the copy under the server's rules (below). A mismatch writes nothing.
+- **Large files go up in parts.** A file over `MOTHERSHIP_MCP_CHUNKED_ABOVE_BYTES` (64 MiB) is too large for one
+  request through the site's proxy (~100 MB body cap), so `library_save` sends it through the REST chunked upload
+  ([chunked-upload.md](chunked-upload.md)), up to the app's upload limit (20 GiB):
+  1. The launcher reads the file once for its sha256, then posts the arguments with the JSON field `upload` set to
+     `{"name", "chunked": {"size", "sha256", "last_modified"}}` and no file (form-encoded).
+  2. Until the save's upload is completed the server answers **202** `{"upload": status}`: the `request_id` names one
+     chunk upload, opened on the first call and resumed on every later one. With `folder_id` it is a create-only upload
+     of a new asset; with `stack_asset_id` it finishes as a new member of that stack (cover unchanged).
+  3. The launcher sends each part the status does not list as received, straight from `local_path` (no snapshot), each
+     with its own `X-Chunk-SHA256`, then completes the upload, and polls the same call while the site assembles it.
+  4. Once completed, the published asset (or the new stack member) becomes this save: the same claim, record, title,
+     tags, links and `replayed` as a save in one request. A retry with the same `request_id`, even from a new launcher
+     process, resumes or replays it; a file that changes while it is sent is refused.
+
+  The finalize job runs a one-request save's checks on the assembled file before it publishes anything: the bytes
+  must be what the name's extension says (`CreativeHubSaver::contentMatches`), an MP4, MOV or M4V must be whole and
+  hold its `moov` index, and the whole file must match the sent sha256. A refused file publishes nothing and adds no
+  stack member; the next call with that `request_id` answers 422 with the reason. The upload's own forbidden-file
+  check applies too. `library_vectorize` takes images up to 20 MiB and refuses a larger file before anything is sent.
+  Fetches have no size limit. Any HTTPS client can save in parts the same way; see "Saving in parts from any client"
+  below for the exact requests.
 - **The tool list cannot drift unnoticed.** `tests/Feature/MothershipMcpLibraryTest.php` compares the manifest with the
-  server's code. After a change to the tools, regenerate it from the running server with `launcher.py --write-manifest`;
-  `launcher.py --check-manifest` exits 1 when the two differ.
+  server's code. After a change to the tools, regenerate it in a full checkout with `launcher.py --write-manifest`, which
+  runs that checkout's stdio server; `launcher.py --check-manifest` exits 1 when the two differ.
 
 | Launcher setting | Meaning |
 | --- | --- |
-| `MOTHERSHIP_MCP_MAX_SERVERS` | PHP servers allowed at once across the Mac (default 2). |
-| `MOTHERSHIP_MCP_IDLE_SECONDS` | Idle time before PHP stops (default 15). |
-| `MOTHERSHIP_MCP_HOLD_SECONDS` | How long a busy session keeps one server before giving its slot up (default 60). |
-| `MOTHERSHIP_MCP_QUEUE_SECONDS` | How long a call waits for a free slot (default 120). |
-| `MOTHERSHIP_MCP_START_SECONDS` | How long PHP may take to answer when it starts (default 30). |
-| `MOTHERSHIP_MCP_CALL_SECONDS` | How long one tool call may run (default 1800). |
-| `MOTHERSHIP_MCP_MAX_FILE_BYTES` | The largest file `library_save` copies in (default 2 GiB). The server applies its own limit too. |
-| `MOTHERSHIP_MCP_FETCH_DIR` | The Mac folder `library_fetch` uses when a call names no `dest_dir` (default `$TMPDIR/mothership-library`). |
-| `MOTHERSHIP_MCP_LAUNCHER_LOG` | `1` or `true` writes redacted JSONL: operation, outcome, size and timing, never a path, name, title or byte content. |
+| `MOTHERSHIP_URL` | Required: the site's address, such as `https://library.example`. Without it every tool call is refused with a message naming this setting; `initialize` and `tools/list` still answer. |
+| `MOTHERSHIP_MCP_MAX_FILE_BYTES` | The largest file `library_save` sends (default 20 GiB, the app's upload limit); a larger one is refused before anything is sent. |
+| `MOTHERSHIP_MCP_CHUNKED_ABOVE_BYTES` | A file above this size is saved in parts (default 64 MiB). Keep it under the single-request limit (96 MiB). |
+| `MOTHERSHIP_MCP_POLL_SECONDS` | How often a save in parts asks again while the site assembles the file (default 2). |
+| `MOTHERSHIP_MCP_ASSEMBLY_SECONDS` | How long a save in parts waits for assembly before it returns, asking for a retry with the same `request_id` (default 3600). |
+| `MOTHERSHIP_MCP_FETCH_DIR` | The folder copies go to when a call names no `dest_dir` (default `$TMPDIR/mothership-library`). |
+| `MOTHERSHIP_MCP_IDLE_SECONDS` | Idle time before the launcher returns to its idle size (default 15). |
+| `MOTHERSHIP_MCP_TIMEOUT_SECONDS` | How long one network read or write may stall before the attempt fails (default 120). |
+| `MOTHERSHIP_MCP_STATE_DIR` | Where the token refresh lock lives (default `~/Library/Caches/mothership-mcp`). |
+| `MOTHERSHIP_MCP_SECURITY_BIN` | The Keychain command (default `/usr/bin/security`). |
+| `MOTHERSHIP_MCP_PHP` | The PHP binary `--write-manifest` and `--check-manifest` run (default `php`). Not used while serving. |
+| `MOTHERSHIP_MCP_LAUNCHER_LOG` | `1` or `true` writes redacted JSONL: operation, outcome, HTTP status, size and timing, never a credential, token, path, name, title or byte content. |
 | `MOTHERSHIP_MCP_LAUNCHER_LOG_PATH` | Where that log goes (default `~/Library/Logs/mothership-mcp-launcher.jsonl`). |
-| `MOTHERSHIP_MCP_CONTAINER_BIN`, `MOTHERSHIP_MCP_CONTAINER`, `MOTHERSHIP_MCP_CONTAINER_USER`, `MOTHERSHIP_MCP_CONTAINER_WORKDIR` | How the container is reached (defaults `/opt/homebrew/bin/container`, `mothership-private-fpm`, `www-data`, `/var/www/html`). |
-| `MOTHERSHIP_MCP_CONTAINER_STAGING` | The staging folder inside the container (default `/tmp/mothership-mcp`). |
-| `MOTHERSHIP_MCP_STATE_DIR` | Where the Mac keeps the cap's lock files (default `~/Library/Caches/mothership-mcp`). |
+
+### Saving in parts from any client
+
+This is the launcher's large-file save written out for a client of its own, such as a phone app saving a multi-GB
+video. Every request carries `Authorization: Bearer <access token>` and `Accept: application/json`; `$SITE` is the
+site's address. The key needs `api.dam.assets.upload` (for `library_save` and the chunk routes), and its admin the
+permissions under Tools: for a new asset `dam.asset.upload` and access to the folder; for a stack member
+`dam.asset.files.store`, `dam.asset.edit` and edit access to the stack asset. Limits: one request body at most 96 MiB
+(the site's PHP; about 100 MB through its proxy), a file at most `DAM_UPLOAD_MAX_FILE_BYTES` (20 GiB). The server
+decides the part size (`chunk_size`, 32 MiB by default), so a client reads it from the status and never picks its own.
+
+**1. Ask to save.** `POST $SITE/api/v1/rest/library/tools/save`, `Content-Type: application/x-www-form-urlencoded`
+(or `multipart/form-data` with no file part), two form fields, each a JSON string:
+
+- `arguments`: the tool arguments.
+  - `local_path` (required, any absolute path; the server never opens it).
+  - `request_id`: a UUID the client keeps for this file until it gets a 200, and reuses on every call and retry.
+  - `producer`: `{"tool": "filmcraft-duo", "app": ..., "version": ...}`; `tool` is required.
+  - Either `folder_id` (a new asset) or `stack_asset_id` (a new member of that asset's stack).
+  - Optional, as for any save: `name` (overrides the file name; must carry an extension), `title` (new asset only),
+    `tags`, `provenance`, `notes`, `evidence`.
+- `upload`: `{"name": "IMG_0412.MOV", "chunked": {"size": 4294967296, "sha256": "<64 hex>", "last_modified": 1788864000000}}`.
+  `size` is in bytes (an integer above 0), `sha256` is of the whole file, `last_modified` is in milliseconds (an
+  integer, 0 when unknown). The three must stay the same on every call for this `request_id`.
+
+```bash
+curl -sS "$SITE/api/v1/rest/library/tools/save" -H "Authorization: Bearer $TOKEN" -H 'Accept: application/json' \
+  --form-string 'arguments={"local_path": "/clip/IMG_0412.MOV", "stack_asset_id": 5599, "producer": {"tool": "filmcraft-duo"}, "request_id": "0b6f6a2e-4a4e-4d1a-9d55-3b8d1f2f7a10"}' \
+  --form-string 'upload={"name": "IMG_0412.MOV", "chunked": {"size": 4294967296, "sha256": "<64 hex>", "last_modified": 1788864000000}}'
+```
+
+Until the upload is completed this answers **202** with `{"upload": status}`:
+
+```json
+{"upload": {"uuid": "7d1c…", "state": "receiving", "expected_bytes": 4294967296, "received_bytes": 0,
+  "finalization_bytes": 0, "chunk_size": 33554432, "chunk_count": 128, "received_indices": [],
+  "asset_id": null, "asset_file_id": null, "failure_code": null, "failure_reason": null,
+  "expires_at": "2026-11-30T12:00:00.000000Z"}}
+```
+
+`state` is `receiving`, `queued` or `assembling` while the call answers 202. Asking again with the same arguments
+reaches the same upload (the same `uuid`), so a client that lost its place asks again and reads `received_indices`.
+
+**2. Send each missing part.** For each index from 0 to `chunk_count - 1` not in `received_indices`:
+`PUT $SITE/api/v1/rest/assets/upload/chunks/{uuid}/{index}`, the raw bytes as the body.
+
+- `Content-Type: application/octet-stream`.
+- `Content-Range: bytes <start>-<end>/<size>`, where `start = index * chunk_size` and
+  `end = min(start + chunk_size, size) - 1`.
+- `X-Chunk-SHA256: <64 hex of this part's bytes>`.
+
+It answers 200 with `{"success": true, "code": null, "message", "retryable": false, "upload": status}` (this status
+also carries the chunk routes' `duplicate`, `similar`, `published_note` and `file_name`; a client may ignore them).
+Sending a part again is safe: the same bytes answer 200 and are stored once. Refusals are `{"success": false, "code", "message", "retryable", "upload": null}`:
+
+- 422 `invalid_chunk_range`, `invalid_chunk_length`, `invalid_chunk_checksum` or `chunk_checksum_mismatch`: the
+  part did not arrive as described. Send it again.
+- 409 `chunk_conflict`: other bytes are already stored at that index. The file changed; start a new save with a new
+  `request_id`.
+- 409 `upload_not_receiving` or `upload_expired`: ask to save again (step 1) to read the state.
+- 507 with `retryable: true`: the part was not stored; send it again.
+
+Parts may go in any order, one at a time or several at once.
+
+**3. Complete.** `POST $SITE/api/v1/rest/assets/upload/chunks/{uuid}/complete` (no body) answers 202 once every
+part is in, and queues assembly (200 when it is already completed). 422 `upload_incomplete` means a part is missing (step 1 lists which). Asking again
+is harmless.
+
+**4. Ask again until it is saved.** Repeat step 1 with the same fields, every few seconds. Assembly takes about as
+long as copying and hashing the file once. While it runs the answer is 202 (`queued`, then `assembling`). Then:
+
+- **200, a new asset**: `{"result": {...}}`, the same result as a save in one request:
+  `asset_id`, `name`, `renamed_from` (when the folder already had that name), `title`, `folder_id`, `sha256`,
+  `size`, `source_sha256`, `source_size`, `tags`, `derived_from`, `replayed`, `url`, `next`.
+- **200, a stack member**: `{"result": {...}}` with `asset_id` (the stack asset), `file_id` (the new member),
+  `name`, `renamed_from` (when the stack had another file of that name), `sha256`, `size`, `source_sha256`,
+  `source_size`, `stack: true`, `cover_changed: false`, `tags`, `derived_from`, `url`, `note`, `replayed`.
+- `replayed` is `false` the first time and `true` on every later call with that `request_id`, which always answers
+  the same result.
+- **422** `{"error": "..."}`: the save is refused and nothing was published, for example
+  `The upload failed (unplayable: IMG_0412.MOV cannot be played: it has no moov box, the index a finished render
+  writes last.), so nothing was saved. Save again with a new request_id.` Codes in that sentence:
+  `content_mismatch` (the bytes are not the extension's type), `unplayable` (an MP4/MOV/M4V cut short or without
+  `moov`), `checksum_mismatch` (the assembled file is not the sent sha256) and `forbidden_file`. An upload nobody
+  finished expires after `DAM_UPLOAD_STALE_HOURS` (12 by default): its parts are removed by the hourly
+  `dam:uploads:expire`, and the `request_id` then answers 422 `The upload for this request_id was expired before it
+  finished, …`. Start again with a new `request_id`.
+- **409**: the `request_id` was already used for other bytes, another name or another destination.
+- **403** `{"error": "This action is unauthorized"}`: the key lacks `api.dam.assets.upload`, or the admin lacks a
+  permission above. **404** `{"error": "Not found."}`: the folder or stack asset is missing or hidden.
+
+**Cancel** (optional): `DELETE $SITE/api/v1/rest/assets/upload/chunks/{uuid}` drops an unfinished upload and its
+parts; that `request_id` then answers 422 (`cancelled`).
+
+For a Project saved as a Stack (cover asset first, then its media and project file), save the cover as a new asset
+with `folder_id`, then each other file with `stack_asset_id` set to the cover's `asset_id`, each under its own
+`request_id`. A file small enough for one request may still be sent whole, as the multipart field `file`
+(the launcher's "Files in"); both forms give the same result.
+
+### Keychain items
+
+Both are generic passwords whose account is the login user name.
+
+| Item | Holds |
+| --- | --- |
+| `mothership-agent-api` | The agent API credentials, as JSON with `client_id`, `client_secret`, `username` and `password`: a password-grant client and the admin it signs in as, whose API key carries the scopes below. Written by the operator; the launcher only reads it. |
+| `mothership-agent-api-token` | The current access token and its expiry. Written by the launcher. |
+
+### API key scopes
+
+Each route is checked against the scope of its REST twin, so an `all` key reaches every tool and a narrower key reaches
+the tools its scopes name. A missing scope reads "This action is unauthorized" and names the tool.
+
+| Tool | Scope |
+| --- | --- |
+| `library_search` | `api.dam.assets` |
+| `library_get_asset` | `api.dam.assets.getById` |
+| `library_list_stack` | `api.dam.assets.files.index` |
+| `library_update` | `api.dam.assets.update` |
+| `library_save` | `api.dam.assets.upload` |
+| `library_fetch` | `api.dam.assets.download` |
+| `library_list_folders` | `api.dam.directory` |
+| `library_create_folder` | `api.dam.directory.create` |
+| `library_vectorize` | `api.dam.vectorizations.create` |
+| `library_vectorization` | `api.dam.vectorizations.show` |
+
+The admin's own permissions and folder access apply on top, as listed under Tools.
+
+### How HTTPS answers compare with stdio
+
+The validation, the operations, the result JSON and the refusal sentences are the stdio server's own, so an agent reads
+the same answer either way. The differences:
+
+- Calls act as the API key's admin, not `MOTHERSHIP_MCP_USER_ID`.
+- The launcher's settings, not the server's, decide the file size ceiling and the default fetch folder.
+- `dest_dir` is on the agent's machine, so the server's rule that it lies outside The Mothership's `storage/` does not
+  arise. It is checked after the server answers, as the stdio server checks access before the folder.
+- An unknown tool name is answered by the launcher with the stdio server's words, without a network call.
 
 ### Server settings
 
-These belong to the PHP server. The deployed stack caches its config when the container starts, so a changed value needs a
-restart.
+These belong to the PHP server. The deployed stack caches its config when it starts, so a changed value needs a restart.
 
 | Setting | Meaning |
 | --- | --- |
-| `MOTHERSHIP_MCP_USER_ID` | The admin account every call acts as. Its own permissions and folder access apply, and assets it saves are created by it. Unset, 0 or an inactive account: every tool refuses with a message that names this setting. |
-| `MOTHERSHIP_MCP_MAX_FILE_BYTES` | The largest local file `library_save` publishes (default 2 GiB). |
-| `MOTHERSHIP_MCP_FETCH_DIR` | Where `library_fetch` writes copies when a call names no `dest_dir` (default `<system temp>/mothership-library`). |
+| `MOTHERSHIP_MCP_USER_ID` | The admin account every stdio call acts as. Its own permissions and folder access apply, and assets it saves are created by it. Unset, 0 or an inactive account: every stdio tool refuses with a message that names this setting. HTTPS calls act as the API key's admin instead. |
+| `MOTHERSHIP_MCP_MAX_FILE_BYTES` | The largest local file a stdio `library_save` publishes (default 2 GiB). |
+| `MOTHERSHIP_MCP_FETCH_DIR` | Where a stdio `library_fetch` writes copies when a call names no `dest_dir` (default `<system temp>/mothership-library`). |
 | `MOTHERSHIP_MCP_SEARCH_EXCLUDED_FOLDERS` | Folder ids (comma-separated) that `library_search` leaves out unless asked for by `folder_id`, such as QA output. |
 | `MOTHERSHIP_MCP_LOGGING` | `true` writes redacted JSONL to `storage/logs/mothership-mcp.jsonl`: operation, outcome, reason code, size and counts only, never a path, name, title, tag, note or byte content. One `run_id` per server process. |
 
-Whoever can start the process on this machine acts as that account, so name an account whose access fits the tools that
-use it.
+Whoever can start the stdio process on the server acts as that account, so name an account whose access fits the tools
+that use it.
 
 ## Tools
 
@@ -91,6 +266,8 @@ A hidden asset or folder answers `Not found.` exactly like a missing one.
 | `library_fetch` | Copies the main file, one stack file (`file_id`) or a video's 1080p web proxy (`proxy: true`) into `dest_dir`. Returns `path`, `sha256`, `size` and pixel size. | `dam.asset.download`; download access |
 | `library_save` | Saves a local file (`local_path`) as a new asset in `folder_id`, or as a new member of `stack_asset_id`'s stack (cover unchanged). Records `producer`, `provenance`, `notes` and `evidence`; sets `title` (new asset only) and `tags` (on the new asset, or on the stack asset). | new asset: `dam.asset.upload` and access to the folder; stack: `dam.asset.files.store`, `dam.asset.edit` and edit access; tags: `dam.asset.tag` |
 | `library_update` | Changes `title`, adds `tags_add`, removes `tags_remove` (recorded as a removal, so automatic tagging does not restore it). | title: `dam.asset.update`; tags: `dam.asset.tag`; edit access |
+| `library_vectorize` | Converts a raster image to SVG and PDF through Image Vectorization: `asset_id` plus `format` files the chosen format onto that asset as an output file; `local_path` alone is a one-off filed nowhere. `request_id` (UUID, required) replays. Returns the queued conversion (`id`, `status`, `kind`, `charged`). Limits and allowance as in `docs/ops/image-vectorization.md`. | the Image Vectorization Home tool; filed: `dam.asset.edit`, `dam.asset.files` and edit access |
+| `library_vectorization` | Reads a conversion the account started (`id`): status, `formats`, `output`. With `format` (svg or pdf) copies a completed result into `dest_dir` like `library_fetch`. | the Image Vectorization Home tool; the account's own conversion |
 
 No tool deletes or overwrites anything in the library.
 
@@ -101,14 +278,15 @@ No tool deletes or overwrites anything in the library.
   agent's own: changing it never changes the library. A file already at that name with the same bytes is reused
   (`reused: true`); any other file of that name is never overwritten, and the copy is named `name-2`, `name-3` and so on.
   The name is taken with an exclusive create before the copy moves in, so two fetches at once never replace each other.
-  `dest_dir` must be absolute and outside The Mothership's `storage/`, so no answer ever points into the blob store, which
-  may live off this machine.
+  `dest_dir` must be absolute. On stdio it must also lie outside The Mothership's `storage/`, so no answer ever points
+  into the blob store.
 - **In (`library_save`).** `local_path` must be an absolute path to a regular, non-empty file within the size limit. It is
   copied to a private staging file first, so a tool still writing the original cannot change what is published. The
   bytes must be what the name says (`CreativeHubSaver::contentMatches`), and an MP4 or MOV must hold its `moov` index
-  and end on a whole box (a render cut short is refused). `name` overrides the saved file name and must carry an extension. Publication goes
-  through `CreativeHubSaver` (`saveNew` / `addToStack`), the same create-only path as the Library's Creative Hub: a name
-  already in the folder or stack is saved under the next free one and reported as `renamed_from`.
+  and end on a whole box (a render cut short is refused). `name` overrides the saved file name and must carry an
+  extension. Publication goes through `CreativeHubSaver` (`saveNew` / `addToStack`), the same create-only path as the
+  Library's Creative Hub: a name already in the folder or stack is saved under the next free one and reported as
+  `renamed_from`.
 - **Retries.** `request_id` (a UUID) is claimed in `dam_creative_hub_saves` per account. The same id with the same file
   and destination returns the first result (`replayed: true`); with other bytes or another destination it is refused.
   A retry changes nothing: title and tags are set only by the first save, so later edits stay, and a retry for an
@@ -122,14 +300,37 @@ No tool deletes or overwrites anything in the library.
 `library_search` filters on `producer`. A stack save also records a Creative Hub rendition naming the producer
 (`creative-hub:<tool>[:<app>]`), which `library_list_stack` reports.
 
+### Links to references
+
+Each id in `provenance.reference_asset_ids` also becomes a `derived-from` relationship (ADR 0002) from the saved asset to
+that reference; in stack mode the link starts from the stack's asset, as its tags do. The answer lists them as
+`derived_from`, and the Relationships tab and `GET assets/{id}/relationships` show them on both ends.
+
+- **Checked first.** Every id must be an asset the account's Library lists, and never the stack the file joins. A
+  missing, hidden, trashed or merged id fails the whole save with the same error naming the id, before any bytes are
+  stored. Naming references needs `dam.asset.relationships.store`, the permission the Relationships tab asks for.
+- **Same transaction.** A new file's links are written in the transaction that records its library record, title and
+  tags; a stack file's links in the transaction that attaches the member. A failure leaves none of them.
+- **Never twice.** An existing `derived-from` link for the same pair is kept, not duplicated; a retry with the same
+  `request_id` answers the links already there.
+- Links are only ever added here. Removing one is a Relationships tab action. Saves made before this change carry their
+  ids in the library record only; nothing back-fills links for them.
+
 ## Code
 
 - `packages/Mothership/DAM/src/Mcp/MothershipServer.php`: the server and its instructions.
-- `packages/Mothership/DAM/src/Mcp/LibraryTool.php`: each tool's input schema and validation rules, from one table.
-- `packages/Mothership/DAM/src/Mcp/LibraryOperations.php`: the operations.
+- `packages/Mothership/DAM/src/Mcp/LibraryTool.php`: each tool's input schema and validation rules, from one table, and
+  `perform`, the rules both the stdio server and the HTTPS routes run.
+- `packages/Mothership/DAM/src/Mcp/LibraryOperations.php`: the operations; `transfer` hands a copy-out to the HTTPS
+  route as a `LibraryTransfer`.
+- `packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php` and
+  `packages/Mothership/DAM/src/Routes/V1/library-tool-routes.php`: the HTTPS routes; their scopes are in
+  `packages/Mothership/DAM/src/Config/api-acl.php`.
 - `packages/Mothership/DAM/src/Providers/MothershipMcpServiceProvider.php`: `Mcp::local('mothership', ...)`.
-- `config/mothership-mcp.php`; tests in `tests/Feature/MothershipMcpLibraryTest.php`.
-- `tools/mcp-launcher/`: the Mac launcher (`launcher.py`, `bridge.py`), its manifest and its tests.
+- `config/mothership-mcp.php`; tests in `tests/Feature/MothershipMcpLibraryTest.php` and
+  `packages/Mothership/DAM/tests/Feature/Api/LibraryToolApiTest.php`.
+- `tools/mcp-launcher/`: the launcher (`launcher.py`, `bridge.py`), its manifest and its tests, which run it over real
+  stdio against a local HTTP stand-in for the site (`tests/fake_mothership.py`).
 
 The OAuth classes in `packages/Mothership/AdminApi` (`Mcp*`, [mcp-oauth.md](mcp-oauth.md)) stay registered but inactive:
 `mcp-oauth.enabled` is `false` in `config/mcp-oauth.php`, so that OAuth surface is switched off. A remote mode for this

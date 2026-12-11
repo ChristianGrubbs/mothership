@@ -19,6 +19,12 @@ return [
         'route' => 'admin.api.dam.metadata_fields.index',
         'sort'  => 1,
     ], [
+        // The library tools for the local `mothership` launcher (LibraryToolController) reuse each REST twin's scope.
+        'key'   => 'api.dam.assets',
+        'name'  => 'dam::app.admin.acl.asset',
+        'route' => 'admin.api.dam.library_tools.search',
+        'sort'  => 1,
+    ], [
         'key'   => 'api.dam.assets.edit',
         'name'  => 'dam::app.admin.acl.edit',
         'route' => 'admin.api.dam.assets.edit',
@@ -29,6 +35,11 @@ return [
         'route' => 'admin.api.dam.assets.update',
         'sort'  => 1,
     ], [
+        'key'   => 'api.dam.assets.update',
+        'name'  => 'dam::app.admin.acl.update',
+        'route' => 'admin.api.dam.library_tools.update',
+        'sort'  => 1,
+    ], [
         'key'   => 'api.dam.assets.delete',
         'name'  => 'dam::app.admin.acl.delete',
         'route' => 'admin.api.dam.assets.destroy',
@@ -37,6 +48,36 @@ return [
         'key'   => 'api.dam.assets.upload',
         'name'  => 'dam::app.admin.acl.upload',
         'route' => 'admin.api.dam.assets.upload',
+        'sort'  => 3,
+    ], [
+        'key'   => 'api.dam.assets.upload',
+        'name'  => 'dam::app.admin.acl.upload',
+        'route' => 'admin.api.dam.library_tools.save',
+        'sort'  => 3,
+    ], [
+        'key'   => 'api.dam.assets.upload',
+        'name'  => 'dam::app.admin.acl.upload',
+        'route' => 'admin.api.dam.assets.chunk_upload.initialize',
+        'sort'  => 3,
+    ], [
+        'key'   => 'api.dam.assets.upload',
+        'name'  => 'dam::app.admin.acl.upload',
+        'route' => 'admin.api.dam.assets.chunk_upload.status',
+        'sort'  => 3,
+    ], [
+        'key'   => 'api.dam.assets.upload',
+        'name'  => 'dam::app.admin.acl.upload',
+        'route' => 'admin.api.dam.assets.chunk_upload.store',
+        'sort'  => 3,
+    ], [
+        'key'   => 'api.dam.assets.upload',
+        'name'  => 'dam::app.admin.acl.upload',
+        'route' => 'admin.api.dam.assets.chunk_upload.complete',
+        'sort'  => 3,
+    ], [
+        'key'   => 'api.dam.assets.upload',
+        'name'  => 'dam::app.admin.acl.upload',
+        'route' => 'admin.api.dam.assets.chunk_upload.cancel',
         'sort'  => 3,
     ], [
         'key'   => 'api.dam.assets.re-upload',
@@ -55,9 +96,19 @@ return [
         'key'   => 'api.dam.assets.download', 'name' => 'dam::app.admin.acl.download',
         'route' => 'admin.api.dam.assets.files.model-thumbnail.source', 'sort' => 5,
     ], [
+        'key'   => 'api.dam.assets.download',
+        'name'  => 'dam::app.admin.acl.download',
+        'route' => 'admin.api.dam.library_tools.fetch',
+        'sort'  => 5,
+    ], [
         'key'   => 'api.dam.assets.getById',
         'name'  => 'dam::app.admin.dam.index.directory.actions.get-by-id',
         'route' => 'admin.api.dam.assets.show',
+        'sort'  => 6,
+    ], [
+        'key'   => 'api.dam.assets.getById',
+        'name'  => 'dam::app.admin.dam.index.directory.actions.get-by-id',
+        'route' => 'admin.api.dam.library_tools.get_asset',
         'sort'  => 6,
     ], [
         'key'   => 'api.dam.assets.metadata',
@@ -99,6 +150,11 @@ return [
         'key'   => 'api.dam.assets.files.index',
         'name'  => 'dam::app.admin.acl.view',
         'route' => 'admin.api.dam.assets.files.index',
+        'sort'  => 1,
+    ], [
+        'key'   => 'api.dam.assets.files.index',
+        'name'  => 'dam::app.admin.acl.view',
+        'route' => 'admin.api.dam.library_tools.list_stack',
         'sort'  => 1,
     ], [
         'key'   => 'api.dam.assets.files.store',
@@ -263,6 +319,42 @@ return [
         'route' => 'admin.api.dam.batches.cancel',
         'sort'  => 5,
     ], [
+        // Image Vectorization for agents: filed onto an asset or a one-off upload (docs/ops/image-vectorization.md).
+        'key'   => 'api.dam.vectorizations',
+        'name'  => 'dam::app.admin.acl.vectorizations',
+        'route' => 'admin.api.dam.vectorizations.show',
+        'sort'  => 12,
+    ], [
+        'key'   => 'api.dam.vectorizations.create',
+        'name'  => 'dam::app.admin.acl.create',
+        'route' => 'admin.api.dam.vectorizations.store',
+        'sort'  => 1,
+    ], [
+        'key'   => 'api.dam.vectorizations.create',
+        'name'  => 'dam::app.admin.acl.create',
+        'route' => 'admin.api.dam.assets.vectorize',
+        'sort'  => 1,
+    ], [
+        'key'   => 'api.dam.vectorizations.create',
+        'name'  => 'dam::app.admin.acl.create',
+        'route' => 'admin.api.dam.library_tools.vectorize',
+        'sort'  => 1,
+    ], [
+        'key'   => 'api.dam.vectorizations.show',
+        'name'  => 'dam::app.admin.acl.view',
+        'route' => 'admin.api.dam.vectorizations.show',
+        'sort'  => 2,
+    ], [
+        'key'   => 'api.dam.vectorizations.show',
+        'name'  => 'dam::app.admin.acl.view',
+        'route' => 'admin.api.dam.vectorizations.file',
+        'sort'  => 2,
+    ], [
+        'key'   => 'api.dam.vectorizations.show',
+        'name'  => 'dam::app.admin.acl.view',
+        'route' => 'admin.api.dam.library_tools.vectorization',
+        'sort'  => 2,
+    ], [
         // P6 D26: tokenized embeds of a video or audio asset.
         'key'   => 'api.dam.assets.embeds',
         'name'  => 'dam::app.admin.acl.embed',
@@ -311,9 +403,20 @@ return [
         'route' => 'admin.api.dam.directory.index',
         'sort'  => 1,
     ], [
+        // Before api.dam.directory's children: Tree::add replaces the node, and with it any children added so far.
+        'key'   => 'api.dam.directory',
+        'name'  => 'dam::app.admin.acl.directory',
+        'route' => 'admin.api.dam.library_tools.list_folders',
+        'sort'  => 1,
+    ], [
         'key'   => 'api.dam.directory.create',
         'name'  => 'dam::app.admin.acl.create',
         'route' => 'admin.api.dam.directory.store',
+        'sort'  => 1,
+    ], [
+        'key'   => 'api.dam.directory.create',
+        'name'  => 'dam::app.admin.acl.create',
+        'route' => 'admin.api.dam.library_tools.create_folder',
         'sort'  => 1,
     ], [
         'key'   => 'api.dam.directory.edit',
@@ -676,6 +779,12 @@ return [
         'name'  => 'dam::app.admin.dam.index.directory.actions.get',
         'route' => 'admin.api.dam.library.assets',
         'sort'  => 1,
+    ], [
+        // Another admin's favorites; the server must also list the key's admin as their reader (SharedFavorites).
+        'key'   => 'api.dam.library.favorites',
+        'name'  => 'dam::app.admin.acl.library-favorites',
+        'route' => 'admin.api.dam.library.favorites',
+        'sort'  => 2,
     ], [
         'key'   => 'api.dam.labels',
         'name'  => 'dam::app.admin.acl.labels',

@@ -9,16 +9,20 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Mothership\DAM\Models\Asset;
 use Mothership\DAM\Models\AssetFile;
+use Mothership\DAM\Models\AssetRelationship;
+use Mothership\DAM\Models\ChunkUpload;
 use Mothership\DAM\Models\Directory;
 use Mothership\DAM\Models\FileObject;
 use Mothership\DAM\Models\Rendition;
 use Mothership\DAM\Models\Tag;
+use Mothership\DAM\Models\UploadTracker;
 use Mothership\DAM\Repositories\DirectoryRepository;
 use Mothership\DAM\Repositories\DirectoryRolePermissionRepository;
 use Mothership\DAM\Rules\TagNameRule;
 use Mothership\DAM\Services\Access\AccessContext;
 use Mothership\DAM\Services\Access\AccessModel;
 use Mothership\DAM\Services\Access\AssetAccessDecision;
+use Mothership\DAM\Services\ChunkUploadService;
 use Mothership\DAM\Services\ContentStore;
 use Mothership\DAM\Services\CreativeHub\CreativeHubSaver;
 use Mothership\DAM\Services\DirectoryPermissionService;
@@ -26,9 +30,13 @@ use Mothership\DAM\Services\FolderAccessService;
 use Mothership\DAM\Services\Lineage;
 use Mothership\DAM\Services\Stack\StackMembers;
 use Mothership\DAM\Services\Tags\AssetTagWriter;
+use Mothership\DAM\Support\ChunkUploadError;
 use Mothership\DAM\Support\ReservedDirectoryNames;
 use Mothership\DAM\Support\StackFileName;
+use Mothership\DAM\Support\UploadRefusal;
+use Mothership\DAM\Vectorization\AgentVectorizations;
 use Mothership\User\Models\Admin;
+use Ramsey\Uuid\Uuid;
 
 /**
  * The `mothership` library tools (docs/api/mothership-mcp.md). Every call acts as the one admin account named by
@@ -46,6 +54,8 @@ class LibraryOperations
 
     public const STACK_PAGE = 50;
 
+    private const REQUEST_CHANGED = 'This request_id was already used for a different file or destination. Use a new request_id for a new save.';
+
     /** How far library_fetch counts name-2, name-3 ... before refusing a crowded folder. */
     private const MAX_NAME_TRIES = 1000;
 
@@ -58,11 +68,16 @@ class LibraryOperations
         private StackMembers $members,
         private DirectoryRepository $directoryRepository,
         private AssetTagWriter $tags,
+        private ChunkUploadService $chunks,
     ) {}
 
-    public function execute(string $operation, array $arguments): array
+    /**
+     * @param  Admin|null  $actor  the REST caller's own account (LibraryToolController); null for the stdio server,
+     *                             which acts as the configured owner
+     */
+    public function execute(string $operation, array $arguments, ?Admin $actor = null): array
     {
-        $actor = $this->actor();
+        $actor = $actor === null ? $this->actor() : $this->signIn(actor: $actor);
 
         return match ($operation) {
             'search'        => $this->search(actor: $actor, arguments: $arguments),
@@ -73,6 +88,8 @@ class LibraryOperations
             'fetch'         => $this->fetch(actor: $actor, arguments: $arguments),
             'save'          => $this->save(actor: $actor, arguments: $arguments),
             'update'        => $this->update(actor: $actor, arguments: $arguments),
+            'vectorize'     => $this->vectorize(actor: $actor, arguments: $arguments),
+            'vectorization' => $this->vectorization(actor: $actor, arguments: $arguments),
             default         => throw new LibraryFailure('Unknown library operation.'),
         };
     }
@@ -91,6 +108,37 @@ class LibraryOperations
         if (! $actor instanceof Admin || ! $actor->status) {
             throw new LibraryFailure('MOTHERSHIP_MCP_USER_ID does not name an active admin account. Fix it in The Mothership\'s .env, then restart the server.');
         }
+        auth('admin')->setUser($actor);
+
+        return $actor;
+    }
+
+    /**
+     * library_fetch, or library_vectorization with format, for a caller that writes the copy itself (the REST route):
+     * the same checks and source as execute, but the stored bytes are handed back open instead of being copied into a
+     * folder on this machine. dest_dir is never read here.
+     */
+    public function transfer(string $operation, array $arguments, Admin $actor): LibraryTransfer
+    {
+        $actor = $this->signIn(actor: $actor);
+        [$open, $sha256, $size, $name, $result] = match (true) {
+            $operation === 'fetch'                                        => $this->fetchSource(actor: $actor, arguments: $arguments),
+            $operation === 'vectorization' && isset($arguments['format']) => $this->vectorizationSource(actor: $actor, arguments: $arguments),
+            default                                                       => throw new LibraryFailure('Only library_fetch, and library_vectorization with format, copy a file out.'),
+        };
+        $stream = $open();
+        MothershipLog::decision(event: $operation, loc: 'LibraryOperations::transfer', ctx: ['outcome' => 'streamed', 'size' => $size]);
+
+        return new LibraryTransfer(stream: $stream, sha256: $sha256, size: $size, name: $name, result: $result);
+    }
+
+    /**
+     * A REST caller acts as its own account, made the admin guard's user as actor() does for the owner. auth:api and
+     * api.scope have already refused an inactive account or a revoked key.
+     */
+    private function signIn(Admin $actor): Admin
+    {
+        $actor->loadMissing('role');
         auth('admin')->setUser($actor);
 
         return $actor;
@@ -323,6 +371,22 @@ class LibraryOperations
      */
     private function fetch(Admin $actor, array $arguments): array
     {
+        [$open, $sha256, $size, $name, $result] = $this->fetchSource(actor: $actor, arguments: $arguments);
+        $directory = $this->fetchDirectory(requested: $arguments['dest_dir'] ?? null);
+        [$path, $reused] = $this->copyOut(open: $open, sha256: $sha256, size: $size, directory: $directory, name: $name);
+        MothershipLog::decision(event: 'fetch', loc: 'LibraryOperations::fetch', ctx: ['outcome' => 'copied', 'size' => $size, 'reused' => $reused]);
+
+        return array_replace($result, ['path' => $path, 'name' => basename($path), 'reused' => $reused]);
+    }
+
+    /**
+     * What library_fetch copies out, after its access checks: how to open the bytes, their sha256 and size, the name
+     * to copy them under, and the result with path, name and reused left null.
+     *
+     * @return array{0: callable(): resource, 1: string, 2: int, 3: string, 4: array<string, mixed>}
+     */
+    private function fetchSource(Admin $actor, array $arguments): array
+    {
         abort_unless($this->can(actor: $actor, permission: 'dam.asset.download'), 403);
         $asset = $this->access->for(context: AccessContext::forAdmin(admin: $actor, purpose: AccessContext::PURPOSE_DOWNLOAD), asset: (int) $arguments['asset_id'])->allowedOrFail();
         $proxy = ($arguments['proxy'] ?? false) === true;
@@ -346,22 +410,25 @@ class LibraryOperations
         } else {
             $object = $this->content->current(asset: $asset);
         }
-        $directory = $this->fetchDirectory(requested: $arguments['dest_dir'] ?? null);
-        [$path, $reused] = $this->copyOut(object: $object, directory: $directory, name: CreativeHubSaver::cleanName(name: $name));
         [$width, $height] = self::pixels(object: $object);
-        MothershipLog::decision(event: 'fetch', loc: 'LibraryOperations::fetch', ctx: ['outcome' => 'copied', 'size' => (int) $object->size, 'reused' => $reused]);
 
         return [
-            'path'     => $path,
-            'name'     => basename($path),
-            'sha256'   => (string) $object->sha256,
-            'size'     => (int) $object->size,
-            'asset_id' => (int) $asset->id,
-            ...(isset($arguments['file_id']) ? ['file_id' => (int) $arguments['file_id']] : []),
-            ...($proxy ? ['proxy' => true] : []),
-            ...($width !== null ? ['width' => $width, 'height' => $height] : []),
-            'reused'   => $reused,
-            'note'     => 'This is your own copy: changing it never changes the library. Save results back with library_save.',
+            fn () => $this->content->open(object: $object),
+            (string) $object->sha256,
+            (int) $object->size,
+            CreativeHubSaver::cleanName(name: $name),
+            [
+                'path'     => null,
+                'name'     => null,
+                'sha256'   => (string) $object->sha256,
+                'size'     => (int) $object->size,
+                'asset_id' => (int) $asset->id,
+                ...(isset($arguments['file_id']) ? ['file_id' => (int) $arguments['file_id']] : []),
+                ...($proxy ? ['proxy' => true] : []),
+                ...($width !== null ? ['width' => $width, 'height' => $height] : []),
+                'reused'   => null,
+                'note'     => 'This is your own copy: changing it never changes the library. Save results back with library_save.',
+            ],
         ];
     }
 
@@ -388,11 +455,12 @@ class LibraryOperations
         return $real;
     }
 
-    /** @return array{0: string, 1: bool} the copy's path, and whether an identical file already there was reused */
-    private function copyOut(FileObject $object, string $directory, string $name): array
+    /**
+     * @param  callable(): resource  $open  the bytes to copy, which must hash to $sha256
+     * @return array{0: string, 1: bool} the copy's path, and whether an identical file already there was reused
+     */
+    private function copyOut(callable $open, string $sha256, int $size, string $directory, string $name): array
     {
-        $sha256 = (string) $object->sha256;
-        $size = (int) $object->size;
         $dot = strrpos($name, '.');
         [$base, $extension] = $dot === false || $dot === 0 ? [$name, ''] : [substr($name, 0, $dot), substr($name, $dot)];
         // An identical copy already at one of the names this fetch would use is reused without streaming again.
@@ -406,7 +474,7 @@ class LibraryOperations
             }
         }
         $part = $directory.'/.'.bin2hex(random_bytes(8)).'.mothership-part';
-        $in = $this->content->open(object: $object);
+        $in = $open();
         $out = @fopen($part, 'xb');
         if ($out === false) {
             fclose($in);
@@ -474,6 +542,72 @@ class LibraryOperations
         }
     }
 
+    /**
+     * Queues a conversion to SVG and PDF through the vectorizer.ai integration: filed onto asset_id in the chosen
+     * format, or a one-off of local_path kept as this account's own. The same jobs, limits and replay as the Library.
+     */
+    private function vectorize(Admin $actor, array $arguments): array
+    {
+        $agent = app(AgentVectorizations::class);
+        if (isset($arguments['asset_id'])) {
+            $row = $agent->fromAsset(actor: $actor, via: AccessContext::VIA_LIBRARY, assetId: (int) $arguments['asset_id'], format: (string) $arguments['format'], requestId: (string) $arguments['request_id']);
+        } else {
+            [$source] = $this->localSource(path: (string) $arguments['local_path']);
+            $row = $agent->fromFile(actor: $actor, path: $source, requestId: (string) $arguments['request_id']);
+        }
+        MothershipLog::decision(event: 'vectorize', loc: 'LibraryOperations::vectorize', ctx: ['outcome' => (string) $row->status, 'kind' => isset($arguments['asset_id']) ? 'asset' : 'one_off']);
+
+        return $agent->present(row: $row) + ['note' => 'Poll library_vectorization with this id until status is completed or failed.'];
+    }
+
+    /** A conversion's status and, given format, a verified local copy of its completed result. */
+    private function vectorization(Admin $actor, array $arguments): array
+    {
+        if (! isset($arguments['format'])) {
+            $agent = app(AgentVectorizations::class);
+
+            return $agent->present(row: $agent->find(actor: $actor, via: AccessContext::VIA_LIBRARY, id: (string) $arguments['id']));
+        }
+        [$open, $sha256, $size, $name, $result] = $this->vectorizationSource(actor: $actor, arguments: $arguments);
+        $directory = $this->fetchDirectory(requested: $arguments['dest_dir'] ?? null);
+        [$path, $reused] = $this->copyOut(open: $open, sha256: $sha256, size: $size, directory: $directory, name: $name);
+
+        return array_replace($result, ['path' => $path, 'name' => basename($path), 'reused' => $reused]);
+    }
+
+    /**
+     * A completed conversion's result in format, shaped like fetchSource.
+     *
+     * @return array{0: callable(): resource, 1: string, 2: int, 3: string, 4: array<string, mixed>}
+     */
+    private function vectorizationSource(Admin $actor, array $arguments): array
+    {
+        $agent = app(AgentVectorizations::class);
+        $row = $agent->find(actor: $actor, via: AccessContext::VIA_LIBRARY, id: (string) $arguments['id']);
+        $result = $agent->present(row: $row);
+        if ($row->status !== 'completed') {
+            throw new LibraryFailure('This conversion is '.$row->status.', so there is no result to copy'.($row->status === 'failed' ? '.' : ' yet. Poll again shortly.'));
+        }
+        $format = (string) $arguments['format'];
+        $source = $agent->resultPath(row: $row, format: $format);
+        $base = 'vectorized-'.substr((string) $row->id, 0, 8);
+        if ($row->source_asset_id !== null) {
+            $base = pathinfo((string) Asset::withTrashed()->whereKey($row->source_asset_id)->value('file_name'), PATHINFO_FILENAME).'-vectorized';
+        }
+        $sha256 = (string) hash_file('sha256', $source);
+        $size = (int) filesize($source);
+        $open = function () use ($source) {
+            $stream = @fopen($source, 'rb');
+            if ($stream === false) {
+                throw new LibraryFailure('The conversion result cannot be read right now. Try again later.');
+            }
+
+            return $stream;
+        };
+
+        return [$open, $sha256, $size, CreativeHubSaver::cleanName(name: $base.'.'.$format), $result + ['path' => null, 'name' => null, 'sha256' => $sha256, 'size' => $size, 'reused' => null]];
+    }
+
     private static function identical(string $path, int $size, string $sha256): bool
     {
         return is_file($path) && ! is_link($path) && filesize($path) === $size && hash_equals($sha256, (string) hash_file('sha256', $path));
@@ -487,6 +621,31 @@ class LibraryOperations
     private function save(Admin $actor, array $arguments): array
     {
         [$source, $size] = $this->localSource(path: (string) $arguments['local_path']);
+        [$app, $record, $references] = $this->savePlan(actor: $actor, arguments: $arguments);
+        if (isset($arguments['stack_asset_id'])) {
+            // The Library's add-files rule, asked again by CreativeHubSaver::addToStack on the locked row.
+            abort_unless($this->can(actor: $actor, permission: 'dam.asset.files.store') && $this->can(actor: $actor, permission: 'dam.asset.edit'), 403);
+            $stack = $this->access->for(context: AccessContext::forAdmin(admin: $actor, purpose: AccessContext::PURPOSE_EDIT), asset: (int) $arguments['stack_asset_id'])->allowedOrFail();
+            abort_if($stack->isMerged(), 409);
+            abort_if(($arguments['title'] ?? '') !== '', 422, 'title names a new asset. To rename the stack asset, use library_update.');
+
+            return $this->withStagedFile(source: $source, size: $size, name: $arguments['name'] ?? null, use: fn (UploadedFile $file, string $name, string $sha256) => $this->saveStackFile(actor: $actor, stack: $stack, arguments: $arguments, file: $file, name: $name, sha256: $sha256, size: $size, app: $app, record: $record, references: $references));
+        }
+        abort_unless($this->can(actor: $actor, permission: 'dam.asset.upload'), 403);
+        $folder = Directory::query()->findOrFail((int) $arguments['folder_id']);
+        abort_unless($this->directories->forAdmin(admin: $actor)->canAccess(directoryId: (int) $folder->id), 404);
+
+        return $this->withStagedFile(source: $source, size: $size, name: $arguments['name'] ?? null, use: fn (UploadedFile $file, string $name, string $sha256) => $this->saveNewFile(actor: $actor, arguments: $arguments, file: $file, name: $name, sha256: $sha256, size: $size, app: $app, record: $record, references: $references));
+    }
+
+    /**
+     * What every save checks and records before any bytes move: the producer's app id, the library record, and the
+     * provenance references (each checked). Refuses tags without the tag permission.
+     *
+     * @return array{0: array{id: string, version: string}, 1: array<string, mixed>, 2: list<int>}
+     */
+    private function savePlan(Admin $actor, array $arguments): array
+    {
         $producer = $arguments['producer'];
         $app = ['id' => $producer['tool'].(isset($producer['app']) ? ':'.$producer['app'] : ''), 'version' => (string) ($producer['version'] ?? '')];
         $record = array_filter([
@@ -500,20 +659,361 @@ class LibraryOperations
         if (($arguments['tags'] ?? []) !== []) {
             abort_unless($this->can(actor: $actor, permission: 'dam.asset.tag'), 403);
         }
+        $references = $this->references(actor: $actor, ids: $arguments['provenance']['reference_asset_ids'] ?? [], stackAssetId: isset($arguments['stack_asset_id']) ? (int) $arguments['stack_asset_id'] : null);
+
+        return [$app, $record, $references];
+    }
+
+    /**
+     * library_save over REST for a file too large for one request (docs/api/mothership-mcp.md, "Large files"). The
+     * launcher sends the arguments with the file's name, size, sha256 and modification time, and the bytes go up in
+     * parts through the REST chunked upload (docs/api/chunked-upload.md). The request_id names one create-only chunk
+     * upload into folder_id: until it is completed each call answers its status (LibraryUploadPending), so the
+     * launcher sends the missing parts, completes it and asks again. Once completed, the asset it published becomes
+     * this save, with the same claim, record, title, tags, links and replay as a save in one request. The heavy work
+     * (assembly, hashing, storage) runs in the upload's finalize job, so no call outlives the site's proxy timeout.
+     *
+     * With stack_asset_id the upload finishes as a new member of that stack (cover unchanged), with the same claim,
+     * record, tags, links and replay as saveStackFile. Either way the upload is marked check_content, so its finalize
+     * job runs a one-request save's checks on the assembled bytes before publishing them: the name's type, an MP4 or
+     * MOV's moov index, and the sent sha256 (ChunkUploadService::checkContent).
+     *
+     * @param  array{name: string, size: int, sha256: string, last_modified: int}  $file
+     *
+     * @throws LibraryUploadPending
+     */
+    public function saveChunked(array $arguments, array $file, Admin $actor): array
+    {
+        $actor = $this->signIn(actor: $actor);
+        [$app, $record, $references] = $this->savePlan(actor: $actor, arguments: $arguments);
+        $stack = null;
         if (isset($arguments['stack_asset_id'])) {
-            // The Library's add-files rule, asked again by CreativeHubSaver::addToStack on the locked row.
+            // The same gates as a one-request stack save (save()).
             abort_unless($this->can(actor: $actor, permission: 'dam.asset.files.store') && $this->can(actor: $actor, permission: 'dam.asset.edit'), 403);
             $stack = $this->access->for(context: AccessContext::forAdmin(admin: $actor, purpose: AccessContext::PURPOSE_EDIT), asset: (int) $arguments['stack_asset_id'])->allowedOrFail();
             abort_if($stack->isMerged(), 409);
             abort_if(($arguments['title'] ?? '') !== '', 422, 'title names a new asset. To rename the stack asset, use library_update.');
-
-            return $this->withStagedFile(source: $source, size: $size, name: $arguments['name'] ?? null, use: fn (UploadedFile $file, string $name, string $sha256) => $this->saveStackFile(actor: $actor, stack: $stack, arguments: $arguments, file: $file, name: $name, sha256: $sha256, size: $size, app: $app, record: $record));
+        } else {
+            abort_unless($this->can(actor: $actor, permission: 'dam.asset.upload'), 403);
+            $folder = Directory::query()->findOrFail((int) $arguments['folder_id']);
+            abort_unless($this->directories->forAdmin(admin: $actor)->canAccess(directoryId: (int) $folder->id), 404);
         }
-        abort_unless($this->can(actor: $actor, permission: 'dam.asset.upload'), 403);
-        $folder = Directory::query()->findOrFail((int) $arguments['folder_id']);
-        abort_unless($this->directories->forAdmin(admin: $actor)->canAccess(directoryId: (int) $folder->id), 404);
+        $name = CreativeHubSaver::cleanName(name: $arguments['name'] ?? $file['name']);
+        $extension = strtolower(pathinfo($name, PATHINFO_EXTENSION));
+        if ($extension === '') {
+            throw new LibraryFailure('The file name has no extension, so its type is unknown. Pass name with the right extension, such as render.mp4.');
+        }
+        $size = $file['size'];
+        $sha256 = strtolower($file['sha256']);
+        $limit = (int) config('dam.explorer.upload.max_file_bytes');
+        if ($size > $limit) {
+            throw new LibraryFailure(sprintf('The file is %s; the upload limit is %s, so nothing was saved.', self::megabytes(bytes: $size), self::megabytes(bytes: $limit)));
+        }
+        $requestId = strtolower((string) $arguments['request_id']);
+        if ($stack !== null) {
+            return $this->saveChunkedStack(actor: $actor, stack: $stack, arguments: $arguments, file: $file, name: $name, sha256: $sha256, size: $size, app: $app, record: $record, references: $references);
+        }
+        $requestSha256 = CreativeHubSaver::newRequestSha256(appId: $app['id'], folderId: (int) $folder->id, name: $name, fileSha256: $sha256);
+        $claim = fn () => DB::table('dam_creative_hub_saves')->where('admin_id', (int) $actor->id)->where('request_id', $requestId)->first();
+        $finish = fn (Asset $asset, bool $replayed): array => $this->finishNewFile(actor: $actor, arguments: $arguments, asset: $asset, name: $name, sha256: $sha256, size: $size, record: $record, references: $references, replayed: $replayed);
 
-        return $this->withStagedFile(source: $source, size: $size, name: $arguments['name'] ?? null, use: fn (UploadedFile $file, string $name, string $sha256) => $this->saveNewFile(actor: $actor, arguments: $arguments, file: $file, name: $name, sha256: $sha256, size: $size, app: $app, record: $record));
+        $saved = $claim();
+        if ($saved === null) {
+            $upload = $this->chunkUpload(actor: $actor, folder: $folder, name: $name, file: $file, sha256: $sha256, requestId: $requestId);
+            if ($upload->state !== ChunkUpload::STATE_COMPLETED) {
+                throw new LibraryUploadPending(upload: $this->chunks->status($upload));
+            }
+            $asset = Asset::query()->find((int) $upload->asset_id);
+            if ($asset === null) {
+                throw new LibraryFailure('The asset this upload published has since been removed, so nothing was saved. Save again with a new request_id.');
+            }
+            // The stored bytes are the ones the launcher hashed; an SVG is normalized when published, so only its parts were checked.
+            $stored = (string) $this->content->current(asset: $asset)->sha256;
+            if ($extension !== 'svg' && ! hash_equals($sha256, $stored)) {
+                MothershipLog::decision(event: 'save_chunked_mismatch', loc: 'LibraryOperations::saveChunked', ctx: ['asset_id' => (int) $asset->id, 'size' => $size]);
+                throw new LibraryFailure('The assembled file of asset '.(int) $asset->id.' does not match the sha256 that was sent, so it was not saved as this request. Send that asset to Trash and save again with a new request_id.');
+            }
+            try {
+                DB::table('dam_creative_hub_saves')->insert([
+                    'admin_id'   => (int) $actor->id, 'request_id' => $requestId, 'request_sha256' => $requestSha256, 'asset_id' => (int) $asset->id,
+                    'created_at' => now(), 'updated_at' => now(),
+                ]);
+
+                return $finish($asset, false);
+            } catch (UniqueConstraintViolationException) {
+                // A concurrent call claimed it first; answer as its replay.
+                $saved = $claim();
+                if ($saved === null) {
+                    throw new LibraryFailure('The save could not be recorded. Try again with the same request_id.');
+                }
+            }
+        }
+        abort_unless(hash_equals((string) $saved->request_sha256, $requestSha256), 409, trans('dam::app.admin.creative-hub.errors.save-changed'));
+        $asset = Asset::query()->find((int) $saved->asset_id);
+        abort_if($asset === null, 409, trans('dam::app.admin.creative-hub.errors.saved-unavailable'));
+        // A retry answers only while the account can still see the asset (it may have moved since).
+        $asset = $this->access->for(context: AccessContext::forAdmin(admin: $actor, purpose: AccessContext::PURPOSE_LIST), asset: (int) $asset->id)->allowedOrFail();
+
+        return $finish($asset, true);
+    }
+
+    /**
+     * The create-only chunk upload a chunked save's request_id names, opened on the first call and resumed after. Its
+     * upload session is derived from the account and request_id, so the same request always reaches the same upload,
+     * and another file, name or folder under that request_id is refused like a changed one-request save.
+     *
+     * @param  array{name: string, size: int, sha256: string, last_modified: int}  $file
+     */
+    private function chunkUpload(Admin $actor, Directory $folder, string $name, array $file, string $sha256, string $requestId): ChunkUpload
+    {
+        $changed = self::REQUEST_CHANGED;
+        $tracker = $this->saveTracker(actor: $actor, requestId: $requestId, directoryId: (int) $folder->id);
+        abort_if((int) $tracker->directory_id !== (int) $folder->id, 409, $changed);
+        // A request_id whose parts already go to a stack, or carry another name, is a different save.
+        abort_if($tracker->chunkUploads()->where(fn ($query) => $query->where('original_name', '!=', $name)->orWhereNotNull('attach_asset_id'))->exists(), 409, $changed);
+        try {
+            $upload = $this->chunks->initialize(metadata: [
+                'session_uuid'  => $tracker->uuid,
+                'directory_id'  => (int) $folder->id,
+                'original_name' => $name,
+                'mime_type'     => null,
+                'size'          => $file['size'],
+                'last_modified' => $file['last_modified'],
+                'fingerprint'   => $sha256,
+                'relative_path' => null,
+                'preserve_root' => false,
+                'create_only'   => true,
+                'check_content' => true,
+            ], userId: (int) $actor->id);
+        } catch (ChunkUploadError $e) {
+            abort_if($e->status === 409, 409, $changed);
+            abort_if($e->status === 403, 403);
+            throw new LibraryFailure($e->getMessage().' Nothing was saved.');
+        }
+
+        return $this->usableUpload(upload: $upload);
+    }
+
+    /**
+     * The upload session a chunked save's request_id names, derived from the account and request_id, so the same
+     * request always reaches the same upload. Another account's session under that id is a changed request.
+     */
+    private function saveTracker(Admin $actor, string $requestId, int $directoryId): UploadTracker
+    {
+        $tracker = UploadTracker::query()->firstOrCreate(['uuid' => Uuid::uuid5(Uuid::NAMESPACE_URL, 'mothership:library-save:'.(int) $actor->id.':'.$requestId)->toString()], [
+            'user_id'      => (int) $actor->id,
+            'directory_id' => $directoryId,
+            'state'        => UploadTracker::STATE_PROCESSING,
+            'total_files'  => 1,
+            'started_at'   => now(),
+        ]);
+        abort_if((int) $tracker->user_id !== (int) $actor->id, 409, self::REQUEST_CHANGED);
+
+        return $tracker;
+    }
+
+    /** $upload, unless it ended without publishing (cancelled, expired or failed): then the save is refused. */
+    private function usableUpload(ChunkUpload $upload): ChunkUpload
+    {
+        if (in_array($upload->state, [ChunkUpload::STATE_CANCELLED, ChunkUpload::STATE_EXPIRED], true)) {
+            throw new LibraryFailure('The upload for this request_id was '.$upload->state.' before it finished, so nothing was saved. Save again with a new request_id.');
+        }
+        if ($upload->state === ChunkUpload::STATE_FAILED) {
+            $reason = UploadRefusal::payload($upload->failure_reason);
+            throw new LibraryFailure('The upload failed ('.$upload->failure_code.(is_array($reason) && isset($reason['message']) ? ': '.$reason['message'] : '').'), so nothing was saved. Save again with a new request_id.');
+        }
+
+        return $upload;
+    }
+
+    /** What binds a stack save's request_id: the producer, the stack, the name and the bytes. */
+    private static function stackRequestSha256(array $app, Asset $stack, string $name, string $sha256): string
+    {
+        return hash('sha256', json_encode(['library-stack', $app['id'], (int) $stack->id, $name, $sha256], JSON_THROW_ON_ERROR));
+    }
+
+    /** A stack save's recorded result, while the member it added is still in the stack. */
+    private function replayStackFile(Asset $stack, object $saved): array
+    {
+        $recorded = json_decode((string) $saved->receipt, true);
+        if ($this->members->findFile(asset: $stack, fileId: (int) $saved->asset_file_id) === null || ! is_array($recorded)) {
+            MothershipLog::decision(event: 'save', loc: 'LibraryOperations::replayStackFile', ctx: ['mode' => 'stack', 'outcome' => 'refused', 'reason' => 'recorded_member_gone'], level: 'warning');
+            abort(409, 'This request_id already added file '.(int) $saved->asset_file_id.' to this stack, but that file has since been replaced or removed. Nothing was added; use a new request_id to add it again.');
+        }
+        MothershipLog::decision(event: 'save', loc: 'LibraryOperations::replayStackFile', ctx: ['mode' => 'stack', 'outcome' => 'attached', 'replayed' => true]);
+
+        return ['replayed' => true] + $recorded;
+    }
+
+    /**
+     * library_save in parts into a stack: the request_id names one chunk upload that finishes as an attachment of the
+     * stack under the stack role (ChunkUploadService::initializeAttachment), with its label chosen on the first call.
+     * Until it is completed each call answers its status. Once completed, the member it added becomes this save: the
+     * claim, producer rendition, record, tags and links are written in one transaction, and the result is the same
+     * receipt saveStackFile gives, replayed by a retry.
+     *
+     * @param  array{name: string, size: int, sha256: string, last_modified: int}  $file
+     * @param  list<int>  $references
+     *
+     * @throws LibraryUploadPending
+     */
+    private function saveChunkedStack(Admin $actor, Asset $stack, array $arguments, array $file, string $name, string $sha256, int $size, array $app, array $record, array $references): array
+    {
+        $requestId = strtolower((string) $arguments['request_id']);
+        $requestSha256 = self::stackRequestSha256(app: $app, stack: $stack, name: $name, sha256: $sha256);
+        $claim = fn () => DB::table('dam_creative_hub_saves')->where('admin_id', (int) $actor->id)->where('request_id', $requestId)->first();
+
+        $saved = $claim();
+        if ($saved === null) {
+            $upload = $this->stackChunkUpload(actor: $actor, stack: $stack, name: $name, file: $file, sha256: $sha256, requestId: $requestId);
+            if ($upload->state !== ChunkUpload::STATE_COMPLETED) {
+                throw new LibraryUploadPending(upload: $this->chunks->status($upload));
+            }
+            $added = $upload->asset_file_id === null ? null : $this->members->findFile(asset: $stack, fileId: (int) $upload->asset_file_id);
+            if ($added === null) {
+                throw new LibraryFailure('The file this upload added to the stack has since been removed, so nothing was saved. Save again with a new request_id.');
+            }
+            $added->loadMissing(['attachment', 'fileObject']);
+            $object = $added->fileObject;
+            // The finalize job checked the sent sha256; a row finished before it did is checked here.
+            if (strtolower(pathinfo($name, PATHINFO_EXTENSION)) !== 'svg' && ! hash_equals($sha256, (string) $object?->sha256)) {
+                MothershipLog::decision(event: 'save_chunked_mismatch', loc: 'LibraryOperations::saveChunkedStack', ctx: ['asset_id' => (int) $stack->id, 'size' => $size]);
+                throw new LibraryFailure('The assembled file '.(int) $added->id.' in the stack of asset '.(int) $stack->id.' does not match the sha256 that was sent, so it was not saved as this request. Remove that file from the stack and save again with a new request_id.');
+            }
+            // Bytes the library held before this upload began were brought in (footage, a logo), not made by the producer.
+            $imported = $object !== null && $object->created_at !== null && $upload->created_at !== null && $object->created_at->lt($upload->created_at);
+            $label = (string) ($upload->attach_label ?: $name);
+            try {
+                $receipt = DB::transaction(function () use ($actor, $arguments, $stack, $added, $app, $sha256, $size, $label, $name, $imported, $record, $references, $requestId, $requestSha256): array {
+                    // Claimed first: a concurrent call for the same request waits here, then fails and answers the replay.
+                    DB::table('dam_creative_hub_saves')->insert([
+                        'admin_id'      => (int) $actor->id, 'request_id' => $requestId, 'request_sha256' => $requestSha256,
+                        'asset_id'      => (int) $stack->id, 'asset_file_id' => (int) $added->id, 'created_at' => now(), 'updated_at' => now(),
+                    ]);
+                    $receipt = $this->stackReceipt(actor: $actor, arguments: $arguments, stack: $stack, added: $added, app: $app, sha256: $sha256, size: $size, label: $label, name: $name, imported: $imported, record: $record, references: $references);
+                    DB::table('dam_creative_hub_saves')->where('admin_id', (int) $actor->id)->where('request_id', $requestId)
+                        ->update(['receipt' => json_encode($receipt, JSON_THROW_ON_ERROR), 'evidence' => json_encode($record, JSON_THROW_ON_ERROR), 'updated_at' => now()]);
+
+                    return $receipt;
+                });
+                MothershipLog::decision(event: 'save', loc: 'LibraryOperations::saveChunkedStack', ctx: ['mode' => 'stack', 'outcome' => 'attached', 'size' => (int) $receipt['size'], 'replayed' => false]);
+
+                return ['replayed' => false] + $receipt;
+            } catch (UniqueConstraintViolationException) {
+                $saved = $claim();
+                if ($saved === null) {
+                    throw new LibraryFailure('The save could not be recorded. Try again with the same request_id.');
+                }
+            }
+        }
+        abort_unless(hash_equals((string) $saved->request_sha256, $requestSha256), 409, self::REQUEST_CHANGED);
+        if ($saved->asset_file_id === null) {
+            // A one-request save of the same file claimed this request_id and has not finished; it is retried in one request.
+            throw new LibraryFailure('This request_id belongs to a save of this file in one request that has not finished. Retry it in one request, or save in parts with a new request_id.');
+        }
+
+        return $this->replayStackFile(stack: $stack, saved: $saved);
+    }
+
+    /**
+     * The attachment upload a chunked stack save's request_id names: the one already in its upload session, which
+     * must be this file into this stack, or a new one with the member's label chosen now (stackLabel).
+     *
+     * @param  array{name: string, size: int, sha256: string, last_modified: int}  $file
+     */
+    private function stackChunkUpload(Admin $actor, Asset $stack, string $name, array $file, string $sha256, string $requestId): ChunkUpload
+    {
+        $folderId = (int) DB::table('dam_asset_directory')->where('asset_id', (int) $stack->id)->orderBy('id')->value('directory_id');
+        $tracker = $this->saveTracker(actor: $actor, requestId: $requestId, directoryId: $folderId);
+        $uploads = ChunkUpload::query()->where('upload_tracker_id', (int) $tracker->id)->orderByDesc('id')->get();
+        abort_if($uploads->contains(fn (ChunkUpload $upload): bool => (int) $upload->attach_asset_id !== (int) $stack->id || $upload->original_name !== $name), 409, self::REQUEST_CHANGED);
+        $upload = $uploads->first();
+        if ($upload !== null) {
+            abort_if((int) $upload->expected_bytes !== $file['size'] || (int) $upload->source_modified_ms !== $file['last_modified'] || ! hash_equals((string) $upload->source_fingerprint, $sha256), 409, self::REQUEST_CHANGED);
+
+            return $this->usableUpload(upload: $upload);
+        }
+        try {
+            $upload = $this->chunks->initializeAttachment(metadata: [
+                'original_name' => $name,
+                'mime_type'     => null,
+                'size'          => $file['size'],
+                'last_modified' => $file['last_modified'],
+                'fingerprint'   => $sha256,
+                'role'          => CreativeHubSaver::STACK_ROLE,
+                'label'         => CreativeHubSaver::fitName(name: $this->stackLabel(stack: $stack, name: $name, sha256: $sha256), max: 191),
+                'check_content' => true,
+            ], userId: (int) $actor->id, asset: $stack, tracker: $tracker);
+        } catch (ChunkUploadError $e) {
+            abort_if($e->status === 403, 403);
+            throw new LibraryFailure($e->getMessage().' Nothing was saved.');
+        }
+
+        return $this->usableUpload(upload: $upload);
+    }
+
+    /**
+     * The assets a save names in provenance.reference_asset_ids, checked before anything is saved: each must be one
+     * the account's Library lists (a missing, hidden, trashed or merged asset fails alike, so an id probe learns
+     * nothing), never the stack the file joins, and the account must be allowed to add relationships.
+     *
+     * @param  array<mixed>  $ids
+     * @return list<int>
+     */
+    private function references(Admin $actor, array $ids, ?int $stackAssetId): array
+    {
+        $ids = array_values(array_unique(array_map(intval(...), $ids)));
+        if ($ids === []) {
+            return [];
+        }
+        abort_unless($this->can(actor: $actor, permission: 'dam.asset.relationships.store'), 403);
+        $context = AccessContext::forAdmin(admin: $actor, purpose: AccessContext::PURPOSE_LIST);
+        foreach ($ids as $id) {
+            if ($id === $stackAssetId) {
+                throw new LibraryFailure('reference_asset_ids names asset '.$id.', the asset this file joins; an asset cannot be derived from itself. Nothing was saved.');
+            }
+            if (! $this->access->for(context: $context, asset: $id)->allowed) {
+                throw new LibraryFailure('Reference asset '.$id.' is not in the library or is not open to this account. Nothing was saved; check reference_asset_ids.');
+            }
+        }
+
+        return $ids;
+    }
+
+    /**
+     * Writes a derived-from relationship (ADR 0002) from $assetId to each reference that lacks one, so the made work
+     * links back to what it was made from. Runs inside the caller's transaction: the links land with the save's record
+     * or not at all, and a save of the same file again finds them and adds none.
+     *
+     * @param  list<int>  $references
+     * @return list<int> the references $assetId is now derived from
+     */
+    private function linkReferences(Admin $actor, int $assetId, array $references, string $producer): array
+    {
+        if ($references === []) {
+            return [];
+        }
+        // The Relationships tab's own lock, so a concurrent link of the same pair waits and then finds this one.
+        Asset::query()->whereKey($assetId)->lockedForGraph()->value('id');
+        $existing = fn (): array => AssetRelationship::query()->where('from_asset_id', $assetId)->where('type', AssetRelationship::TYPE_DERIVED_FROM)
+            ->whereIn('to_asset_id', $references)->pluck('to_asset_id')->map(fn (mixed $id): int => (int) $id)->all();
+        $linked = $existing();
+        foreach (array_diff($references, $linked) as $reference) {
+            try {
+                // A savepoint: a concurrent insert's unique violation must not poison the save's transaction.
+                DB::transaction(fn () => AssetRelationship::query()->create([
+                    'from_asset_id' => $assetId, 'to_asset_id' => $reference, 'type' => AssetRelationship::TYPE_DERIVED_FROM,
+                    'metadata'      => ['source' => 'library_save', 'producer' => $producer], 'created_by' => (int) $actor->id,
+                ]));
+            } catch (UniqueConstraintViolationException) {
+                // Already there: the link is what the save asked for.
+            }
+        }
+        $linked = $existing();
+        MothershipLog::decision(event: 'save_links', loc: 'LibraryOperations::linkReferences', ctx: ['asset_id' => $assetId, 'requested' => count($references), 'linked' => count($linked)]);
+        sort($linked);
+
+        return $linked;
     }
 
     /** @return array{0: string, 1: int} the file's real path and size */
@@ -569,7 +1069,7 @@ class LibraryOperations
             }
             $sha256 = (string) hash_file('sha256', $staged);
             $file = new UploadedFile(path: $staged, originalName: $name, test: true);
-            if (! CreativeHubSaver::contentMatches(detectedMime: (string) $file->getMimeType(), extension: $extension, path: $staged)) {
+            if (! CreativeHubSaver::libraryContentMatches(detectedMime: (string) $file->getMimeType(), extension: $extension, path: $staged)) {
                 throw new LibraryFailure('The bytes of '.$name.' are not a .'.$extension.' file (they read as '.$file->getMimeType().'), so nothing was saved. Save it under the extension of what it is.');
             }
             $unplayable = self::unplayable(extension: $extension, path: $staged, length: $size);
@@ -585,7 +1085,8 @@ class LibraryOperations
         }
     }
 
-    private function saveNewFile(Admin $actor, array $arguments, UploadedFile $file, string $name, string $sha256, int $size, array $app, array $record): array
+    /** @param  list<int>  $references */
+    private function saveNewFile(Admin $actor, array $arguments, UploadedFile $file, string $name, string $sha256, int $size, array $app, array $record, array $references): array
     {
         $requestId = strtolower((string) $arguments['request_id']);
         $replayed = DB::table('dam_creative_hub_saves')->where('admin_id', (int) $actor->id)->where('request_id', $requestId)->exists();
@@ -600,17 +1101,34 @@ class LibraryOperations
             // A retry answers only while the account can still see the asset (it may have moved since).
             $asset = $this->access->for(context: AccessContext::forAdmin(admin: $actor, purpose: AccessContext::PURPOSE_LIST), asset: (int) $asset->id)->allowedOrFail();
         }
+
+        return $this->finishNewFile(actor: $actor, arguments: $arguments, asset: $asset, name: $name, sha256: $sha256, size: $size, record: $record, references: $references, replayed: $replayed);
+    }
+
+    /**
+     * A new-asset save after its asset exists and its request is claimed: the record, title, tags and links, then
+     * the result. Shared by the one-request and the chunked save.
+     *
+     * @param  list<int>  $references
+     */
+    private function finishNewFile(Admin $actor, array $arguments, Asset $asset, string $name, string $sha256, int $size, array $record, array $references, bool $replayed): array
+    {
+        $requestId = strtolower((string) $arguments['request_id']);
         // The library record (producer, provenance, notes) rides on the request's own claim row. It is written in one
-        // transaction with the title and tags: a failure leaves all three for the retry, a concurrent retry waits on
-        // the row and then finds it done, and a finished save is never redone, so later edits stay.
-        $tags = DB::transaction(function () use ($actor, $arguments, $asset, $requestId, $record): array {
+        // transaction with the title, tags and derived-from links: a failure leaves them all for the retry, a
+        // concurrent retry waits on the row and then finds it done, and a finished save is never redone, so later
+        // edits stay.
+        [$tags, $derivedFrom] = DB::transaction(function () use ($actor, $arguments, $asset, $requestId, $record, $references): array {
             $finalizing = DB::table('dam_creative_hub_saves')->where('admin_id', (int) $actor->id)->where('request_id', $requestId)->whereNull('evidence')
                 ->update(['evidence' => json_encode($record, JSON_THROW_ON_ERROR), 'updated_at' => now()]) === 1;
             if ($finalizing && ($arguments['title'] ?? '') !== '' && $asset->title !== $arguments['title']) {
                 $asset->forceFill(['title' => $arguments['title']])->save();
             }
 
-            return $this->addTags(asset: $asset, names: $finalizing ? ($arguments['tags'] ?? []) : [], actor: $actor);
+            return [
+                $this->addTags(asset: $asset, names: $finalizing ? ($arguments['tags'] ?? []) : [], actor: $actor),
+                $finalizing ? $this->linkReferences(actor: $actor, assetId: (int) $asset->id, references: $references, producer: (string) $record['producer']) : $this->derivedFrom(assetId: (int) $asset->id, references: $references),
+            ];
         });
         // Publication may normalize SVG bytes: sha256 is what is stored, source_sha256 what was read.
         $object = $this->content->current(asset: $asset);
@@ -628,6 +1146,7 @@ class LibraryOperations
             'source_sha256' => $sha256,
             'source_size'   => $size,
             'tags'          => $tags,
+            'derived_from'  => $derivedFrom,
             'replayed'      => $replayed,
             'url'           => route('admin.dam.assets.edit', $asset->id),
             'next'          => 'To keep the editable source file and other exports with this asset, save each with library_save and stack_asset_id='.(int) $asset->id.'.',
@@ -640,10 +1159,11 @@ class LibraryOperations
      * request_id; changed bytes or destination under the same id answer 409. The claim records the member and the
      * receipt inside the attach's own transaction, so a retry answers that receipt without attaching again.
      */
-    private function saveStackFile(Admin $actor, Asset $stack, array $arguments, UploadedFile $file, string $name, string $sha256, int $size, array $app, array $record): array
+    /** @param  list<int>  $references */
+    private function saveStackFile(Admin $actor, Asset $stack, array $arguments, UploadedFile $file, string $name, string $sha256, int $size, array $app, array $record, array $references): array
     {
         $requestId = strtolower((string) $arguments['request_id']);
-        $requestSha256 = hash('sha256', json_encode(['library-stack', $app['id'], (int) $stack->id, $name, $sha256], JSON_THROW_ON_ERROR));
+        $requestSha256 = self::stackRequestSha256(app: $app, stack: $stack, name: $name, sha256: $sha256);
         $marker = fn () => DB::table('dam_creative_hub_saves')->where('admin_id', (int) $actor->id)->where('request_id', $requestId)->first();
         $saved = $marker();
         if ($saved === null) {
@@ -657,47 +1177,16 @@ class LibraryOperations
                 $saved = $marker();
             }
         }
-        abort_if($saved !== null && ! hash_equals((string) $saved->request_sha256, $requestSha256), 409, 'This request_id was already used for a different file or destination. Use a new request_id for a new save.');
+        abort_if($saved !== null && ! hash_equals((string) $saved->request_sha256, $requestSha256), 409, self::REQUEST_CHANGED);
         if ($saved !== null && $saved->asset_file_id !== null) {
-            $recorded = json_decode((string) $saved->receipt, true);
-            if ($this->members->findFile(asset: $stack, fileId: (int) $saved->asset_file_id) === null || ! is_array($recorded)) {
-                MothershipLog::decision(event: 'save', loc: 'LibraryOperations::saveStackFile', ctx: ['mode' => 'stack', 'outcome' => 'refused', 'reason' => 'recorded_member_gone'], level: 'warning');
-                abort(409, 'This request_id already added file '.(int) $saved->asset_file_id.' to this stack, but that file has since been replaced or removed. Nothing was added; use a new request_id to add it again.');
-            }
-            MothershipLog::decision(event: 'save', loc: 'LibraryOperations::saveStackFile', ctx: ['mode' => 'stack', 'outcome' => 'attached', 'replayed' => true]);
-
-            return ['replayed' => true] + $recorded;
+            return $this->replayStackFile(stack: $stack, saved: $saved);
         }
         $label = $this->stackLabel(stack: $stack, name: $name, sha256: $sha256);
         // Bytes the library already held were brought in (footage, a logo), not made by the producer.
         $imported = FileObject::query()->where('sha256', $sha256)->exists();
         $receipt = null;
-        $this->saver->addToStack(file: $file, stack: $stack, name: $label, app: $app, sourceFile: null, actorId: (int) $actor->id, onAttached: function (AssetFile $added) use ($actor, $arguments, $stack, $app, $requestId, $sha256, $size, $label, $name, $imported, $record, &$receipt): void {
-            $level = DB::transactionLevel();
-            try {
-                // Names the producer for library_list_stack; best effort, in its own savepoint so an ordinary failure
-                // cannot poison the attach transaction. A file the library already held gets no producer.
-                if (! $imported) {
-                    DB::transaction(fn () => app(Lineage::class)->record(assetId: (int) $stack->id, recipe: Rendition::RECIPE_CREATIVE_HUB, source: null, worker: 'creative-hub:'.$app['id'], outputFileId: (int) $added->id, parameters: ['app' => $app['id'], 'app_version' => $app['version'], 'mode' => 'library-stack']));
-                }
-            } catch (\Throwable $e) {
-                // A deadlock or lost connection may have rolled back the whole attach; recording a result after that
-                // would autocommit a receipt for a member that no longer exists, so those failures abort the save.
-                if ($e instanceof DeadlockException || DB::transactionLevel() !== $level || app(LostConnectionDetector::class)->causedByLostConnection($e)) {
-                    throw $e;
-                }
-                report($e);
-            }
-            // Tags describe the stack asset; applied inside the attach, so they land with the member or not at all.
-            $tags = $this->addTags(asset: $stack, names: $arguments['tags'] ?? [], actor: $actor);
-            $object = $added->fileObject;
-            $receipt = [
-                'asset_id'      => (int) $stack->id, 'file_id' => (int) $added->id, 'name' => StackFileName::fileName(file: $added, asset: $stack),
-                'sha256'        => (string) $object->sha256, 'size' => (int) $object->size, 'source_sha256' => $sha256, 'source_size' => $size,
-                'stack'         => true, 'cover_changed' => false, 'tags' => $tags, 'url' => route('admin.dam.assets.edit', $stack->id),
-                ...($label !== $name ? ['renamed_from' => $name] : []),
-                'note'          => 'Added to the stack; cover unchanged. Changing the cover is a Library action in The Mothership.'.($label !== $name ? ' The stack already had a different file named '.$name.', so this one is '.$label.'.' : ''),
-            ];
+        $this->saver->addToStack(file: $file, stack: $stack, name: $label, app: $app, sourceFile: null, actorId: (int) $actor->id, onAttached: function (AssetFile $added) use ($actor, $arguments, $stack, $app, $requestId, $sha256, $size, $label, $name, $imported, $record, $references, &$receipt): void {
+            $receipt = $this->stackReceipt(actor: $actor, arguments: $arguments, stack: $stack, added: $added, app: $app, sha256: $sha256, size: $size, label: $label, name: $name, imported: $imported, record: $record, references: $references);
             $recordedRows = DB::table('dam_creative_hub_saves')->where('admin_id', (int) $actor->id)->where('request_id', $requestId)->whereNull('asset_file_id')
                 ->update(['asset_file_id' => (int) $added->id, 'receipt' => json_encode($receipt, JSON_THROW_ON_ERROR), 'evidence' => json_encode($record, JSON_THROW_ON_ERROR), 'updated_at' => now()]);
             if ($recordedRows !== 1) {
@@ -710,6 +1199,46 @@ class LibraryOperations
         MothershipLog::decision(event: 'save', loc: 'LibraryOperations::saveStackFile', ctx: ['mode' => 'stack', 'outcome' => 'attached', 'size' => (int) $receipt['size'], 'replayed' => false]);
 
         return ['replayed' => false] + $receipt;
+    }
+
+    /**
+     * What a new stack member records with itself: the producer's rendition (best effort; none for bytes the library
+     * already held), the tags and derived-from links on the stack asset, and the save's result. The caller runs it in
+     * the transaction that records the member's claim, so tags and links land with that record or not at all.
+     *
+     * @param  list<int>  $references
+     * @return array<string, mixed>
+     */
+    private function stackReceipt(Admin $actor, array $arguments, Asset $stack, AssetFile $added, array $app, string $sha256, int $size, string $label, string $name, bool $imported, array $record, array $references): array
+    {
+        $level = DB::transactionLevel();
+        try {
+            // Names the producer for library_list_stack; best effort, in its own savepoint so an ordinary failure
+            // cannot poison the attach transaction. A file the library already held gets no producer.
+            if (! $imported) {
+                DB::transaction(fn () => app(Lineage::class)->record(assetId: (int) $stack->id, recipe: Rendition::RECIPE_CREATIVE_HUB, source: null, worker: 'creative-hub:'.$app['id'], outputFileId: (int) $added->id, parameters: ['app' => $app['id'], 'app_version' => $app['version'], 'mode' => 'library-stack']));
+            }
+        } catch (\Throwable $e) {
+            // A deadlock or lost connection may have rolled back the whole attach; recording a result after that
+            // would autocommit a receipt for a member that no longer exists, so those failures abort the save.
+            if ($e instanceof DeadlockException || DB::transactionLevel() !== $level || app(LostConnectionDetector::class)->causedByLostConnection($e)) {
+                throw $e;
+            }
+            report($e);
+        }
+        // Tags describe the stack asset; applied inside the attach, so they land with the member or not at all.
+        $tags = $this->addTags(asset: $stack, names: $arguments['tags'] ?? [], actor: $actor);
+        // Links, like tags, describe the stack asset, and land with the member or not at all.
+        $derivedFrom = $this->linkReferences(actor: $actor, assetId: (int) $stack->id, references: $references, producer: (string) $record['producer']);
+        $object = $added->fileObject;
+
+        return [
+            'asset_id'      => (int) $stack->id, 'file_id' => (int) $added->id, 'name' => StackFileName::fileName(file: $added, asset: $stack),
+            'sha256'        => (string) $object->sha256, 'size' => (int) $object->size, 'source_sha256' => $sha256, 'source_size' => $size,
+            'stack'         => true, 'cover_changed' => false, 'tags' => $tags, 'derived_from' => $derivedFrom, 'url' => route('admin.dam.assets.edit', $stack->id),
+            ...($label !== $name ? ['renamed_from' => $name] : []),
+            'note'          => 'Added to the stack; cover unchanged. Changing the cover is a Library action in The Mothership.'.($label !== $name ? ' The stack already had a different file named '.$name.', so this one is '.$label.'.' : ''),
+        ];
     }
 
     /** The member label: the file's own name, or name-vN.ext when another member already uses that name for other bytes. */
@@ -812,6 +1341,23 @@ class LibraryOperations
         return $producers;
     }
 
+    /**
+     * For a replayed save's answer: which of the references this save names (already checked by references()) the
+     * asset has a derived-from link to. Never the asset's other links, whose other end this account may not see.
+     *
+     * @param  list<int>  $references
+     * @return list<int>
+     */
+    private function derivedFrom(int $assetId, array $references): array
+    {
+        if ($references === []) {
+            return [];
+        }
+
+        return AssetRelationship::query()->where('from_asset_id', $assetId)->where('type', AssetRelationship::TYPE_DERIVED_FROM)
+            ->whereIn('to_asset_id', $references)->orderBy('to_asset_id')->pluck('to_asset_id')->map(fn (mixed $id): int => (int) $id)->values()->all();
+    }
+
     /** The library record (producer, provenance, notes) of the save that created this asset, or [] for any other asset. */
     private function libraryRecord(int $assetId): array
     {
@@ -846,49 +1392,14 @@ class LibraryOperations
         return is_int($width) && is_int($height) && $width > 0 && $height > 0 ? [$width, $height] : [null, null];
     }
 
-    /**
-     * Why an MP4 or MOV cannot play, or null: its top-level boxes must cover the whole file and include `moov`
-     * (the index a render writes last; a render killed part way leaves `mdat` without it). Other types are not
-     * checked here.
-     */
+    /** CreativeHubSaver::unplayable, with an unreadable staged copy reported as the save's own failure. */
     private static function unplayable(string $extension, string $path, int $length): ?string
     {
-        if (! in_array($extension, ['mp4', 'mov', 'm4v'], true)) {
-            return null;
-        }
-        $handle = fopen($path, 'rb');
-        if ($handle === false) {
+        try {
+            return CreativeHubSaver::unplayable(extension: $extension, path: $path, length: $length);
+        } catch (\RuntimeException) {
             throw new LibraryFailure('Cannot stage the file for saving.');
         }
-        try {
-            $offset = 0;
-            $moov = false;
-            while ($offset + 8 <= $length) {
-                fseek($handle, $offset);
-                $header = (string) fread($handle, 16);
-                $size = unpack('N', substr($header, 0, 4))[1];
-                $type = substr($header, 4, 4);
-                $headerLength = 8;
-                if ($size === 1) {
-                    $headerLength = 16;
-                    $size = $offset + 16 <= $length ? unpack('J', substr($header, 8, 8))[1] : 0;
-                } elseif ($size === 0) {
-                    $size = $length - $offset;
-                }
-                if ($size < $headerLength || $offset + $size > $length) {
-                    return 'its '.preg_replace('/[^\x20-\x7E]/', '?', $type).' box runs past the end of the file (it is cut short).';
-                }
-                $moov = $moov || $type === 'moov';
-                $offset += $size;
-            }
-        } finally {
-            fclose($handle);
-        }
-        if ($offset !== $length) {
-            return 'it ends with '.($length - $offset).' bytes that are not a whole box (it is cut short).';
-        }
-
-        return $moov ? null : 'it has no moov box, the index a finished render writes last.';
     }
 
     private function can(Admin $actor, string $permission): bool

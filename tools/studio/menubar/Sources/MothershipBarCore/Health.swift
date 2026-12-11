@@ -25,6 +25,8 @@ public enum Overall: String, Sendable, Equatable {
 
 public enum ActionKind: String, Sendable, Equatable, Codable {
     case start, stop, restart, login
+    /// The restart the app runs by itself after the stack's drive drops off and comes back.
+    case recover
     case craftApps = "craft-apps"
     case craftEngines = "craft-engines"
     case craftMCP = "craft-mcp"
@@ -33,7 +35,15 @@ public enum ActionKind: String, Sendable, Equatable, Codable {
     public var isCraft: Bool {
         switch self {
         case .craftApps, .craftEngines, .craftMCP, .craftMCPForce: true
-        case .start, .stop, .restart, .login: false
+        case .start, .stop, .restart, .recover, .login: false
+        }
+    }
+
+    /// Whether the action stops or starts the stack. An engine update takes the site down while it builds.
+    public var changesStack: Bool {
+        switch self {
+        case .craftApps, .craftMCP, .craftMCPForce: false
+        case .start, .stop, .restart, .recover, .login, .craftEngines: true
         }
     }
 
@@ -41,7 +51,7 @@ public enum ActionKind: String, Sendable, Equatable, Codable {
         switch self {
         case .start, .login: .starting
         case .stop: .stopping
-        case .restart: .restarting
+        case .restart, .recover: .restarting
         case .craftApps, .craftEngines, .craftMCP, .craftMCPForce: .updating
         }
     }
@@ -51,6 +61,7 @@ public enum ActionKind: String, Sendable, Equatable, Codable {
         case .start, .login: "Start failed"
         case .stop: "Stop failed"
         case .restart: "Restart failed"
+        case .recover: "Recovery failed"
         case .craftApps: "App update failed"
         case .craftEngines: "Engine update failed"
         case .craftMCP, .craftMCPForce: "Server restart failed"
@@ -96,9 +107,12 @@ public struct TunnelReading: Sendable, Equatable {
 public struct BridgeReading: Sendable, Equatable {
     public var name: String
     public var ok: Bool
-    public init(name: String, ok: Bool) {
+    /// Models the bridge says Ollama doesn't list. The bridge still answers, so `ok` stays true.
+    public var missingModels: [String]
+    public init(name: String, ok: Bool, missingModels: [String] = []) {
         self.name = name
         self.ok = ok
+        self.missingModels = missingModels
     }
 }
 
@@ -125,6 +139,8 @@ public struct StatsReading: Sendable, Equatable {
 /// A part of the stack whose probe has been failing for too long to trust its last reading.
 public enum ReadablePart: String, Sendable, Equatable {
     case containers, bridges
+    /// The Linux host that runs the stack. Every part read on it is unknown.
+    case host
 }
 
 /// Seconds a probe may keep failing before its last good reading is dropped, so one slow poll
@@ -200,7 +216,7 @@ public func problems(in snapshot: HealthSnapshot) -> [String] {
     var found: [String] = []
     if let site = snapshot.site, !site.publicOK {
         if site.originOK {
-            found.append("The site answers here but not through the tunnel")
+            found.append("The site answers on its server but not through the tunnel")
         } else if let status = site.publicStatus {
             found.append("The site returns \(status)")
         } else {
@@ -208,7 +224,7 @@ public func problems(in snapshot: HealthSnapshot) -> [String] {
         }
     }
     for part in snapshot.unreadable {
-        found.append("Can't read the \(part.rawValue)")
+        found.append(part == .host ? "Can't reach the server that runs the stack" : "Can't read the \(part.rawValue)")
     }
     if let containers = snapshot.containers, !containers.allRunning {
         found.append("\(containers.running) of \(containers.total) containers running")
@@ -221,6 +237,12 @@ public func problems(in snapshot: HealthSnapshot) -> [String] {
     }
     for bridge in snapshot.bridges ?? [] where !bridge.ok {
         found.append(snapshot.bridgeWatch[bridge.name]?.problem(bridge: bridge.name) ?? "The \(bridge.name) bridge isn't answering")
+    }
+    // An answering bridge can still do no work: on 2026-11-21 Ollama lost its model list and every AI job failed
+    // for 29 hours while each bridge read green. Not a restart fault: Ollama runs outside the stack.
+    for bridge in snapshot.bridges ?? [] where bridge.ok && !bridge.missingModels.isEmpty {
+        let models = bridge.missingModels.joined(separator: " and ")
+        found.append("The \(bridge.name) bridge can't find its \(models) model\(bridge.missingModels.count > 1 ? "s" : "") in Ollama")
     }
     if let ollama = snapshot.ollama, ollama.version == nil {
         found.append("Ollama isn't answering")

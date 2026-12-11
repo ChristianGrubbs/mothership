@@ -19,11 +19,12 @@ One line per place under `docs/`. Repository-level guides sit at the root: [READ
 
 - [manual/](manual/) — the user, administrator and developer guides. This is the source of the in-app Help center (`manual/manifest.json` lists the articles; `tools/docs/check_manual.py` checks them).
 - [features/](features/) — feature guides: [Home](features/customizable-home.md), [Home calendar](features/event-calendar.md), [folder access](features/folder-access.md), [Transfers](features/transfers.md).
-- [ops/](ops/) — operations runbooks and acceptance notes: the Studio runtime ([studio-runtime.md](ops/studio-runtime.md)), asset bytes on an object store ([object-storage.md](ops/object-storage.md)), storage and directory integrity, previews (DNG, 360, 3D), uploads, and the Studio AI, depth and clop services.
+- [ops/](ops/) — operations runbooks and acceptance notes: the Studio runtime ([studio-runtime.md](ops/studio-runtime.md)), asset bytes on an object store ([object-storage.md](ops/object-storage.md)), storage and directory integrity, previews (DNG, 360, 3D), uploads, the Studio AI, depth and clop services, and letting one API key read one person's favorites ([shared-favorites.md](ops/shared-favorites.md)).
 
 ## Generated and reference material
 
 - [api/](api/) — the generated route and contract inventory (`routes.json`, `openapi.json`, `acl-map.json` and friends). Built by `tools/docs/build_api.py`; refresh `routes.json` as CONTRIBUTING describes.
+  [api/chunked-upload.md](api/chunked-upload.md) is how a REST client sends a file larger than one request, in parts.
 - [architecture/](architecture/) — the documentation system's own source map and its standalone HTML artifact.
 - [reference/](reference/) — standing reference notes, for example [Adobe application marks](reference/adobe-application-marks.md).
 - [iconvault-api.md](iconvault-api.md) — integration notes for the Iconvault icon service.

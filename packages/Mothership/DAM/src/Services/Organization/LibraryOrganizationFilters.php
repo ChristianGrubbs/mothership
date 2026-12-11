@@ -150,10 +150,11 @@ final class LibraryOrganizationFilters
         }
 
         if ($scope->favorites) {
-            // Nobody signed in has no favorites.
+            // The viewer's own, unless GET library/favorites named an owner SharedFavorites allowed. Nobody signed in
+            // has no favorites.
             $query->whereExists(fn ($favorite) => $favorite->select(DB::raw(1))->from('dam_asset_favorites')
                 ->whereColumn('dam_asset_favorites.dam_asset_id', 'dam_assets.id')
-                ->where('dam_asset_favorites.admin_id', $scope->viewerId ?? 0));
+                ->where('dam_asset_favorites.admin_id', $scope->favoritesOf ?? $scope->viewerId ?? 0));
         }
 
         if ($scope->orientation !== null) {

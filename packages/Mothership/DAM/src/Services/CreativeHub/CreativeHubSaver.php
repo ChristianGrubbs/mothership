@@ -23,6 +23,7 @@ use Mothership\DAM\Services\ContentStore;
 use Mothership\DAM\Services\Lineage;
 use Mothership\DAM\Services\RoleBuilder;
 use Mothership\DAM\Services\Stack\StackMembers;
+use Mothership\DAM\Support\BlendFileReader;
 use Mothership\DAM\Support\StackFileName;
 use Mothership\User\Models\Admin;
 use Symfony\Component\Mime\MimeTypes;
@@ -38,6 +39,9 @@ final class CreativeHubSaver
 
     /** A finfo result that names no format of its own: accepted only where the expected type is itself textual. */
     private const GENERIC_CONTENT = ['text/plain', 'application/octet-stream'];
+
+    /** finfo results for a compressed .blend: the wrapper's type, which libraryContentMatches looks inside. */
+    private const BLEND_WRAPPER_MIMES = ['application/zstd', 'application/x-zstd', 'application/gzip', 'application/x-gzip'];
 
     /** Extensions whose content is decided by signatureMatches, not by finfo's MIME: kind => zip (with its marker entry prefix) or dxf. */
     private const SIGNATURE_TYPES = [
@@ -106,7 +110,7 @@ final class CreativeHubSaver
     }
 
     /** $name in at most $max characters, cutting the base name, never the extension: a name that lost its extension would no longer say what the file is. */
-    private static function fitName(string $name, int $max): string
+    public static function fitName(string $name, int $max): string
     {
         if (mb_strlen($name) <= $max) {
             return $name;
@@ -116,6 +120,19 @@ final class CreativeHubSaver
         $extension = $dot !== false && $dot > 0 ? mb_substr($name, $dot) : '';
 
         return mb_strlen($extension) <= 21 ? mb_substr($name, 0, $max - mb_strlen($extension)).$extension : mb_substr($name, 0, $max);
+    }
+
+    /**
+     * What a new-asset save's request_id is bound to (app, folder, name, source, opened bytes, file bytes): a retry
+     * must send the same, or it is refused. Shared by saveNew and the library's chunked save, so a request_id means
+     * the same save whichever way its bytes arrived.
+     */
+    public static function newRequestSha256(string $appId, int $folderId, string $name, string $fileSha256, ?int $sourceId = null, ?string $openedSha256 = null, ?int $sourceAttachmentId = null): string
+    {
+        return hash('sha256', json_encode([
+            $appId, $folderId, $name, $sourceId, $openedSha256, $fileSha256,
+            ...($sourceAttachmentId === null ? [] : [$sourceAttachmentId]),
+        ], JSON_THROW_ON_ERROR));
     }
 
     /**
@@ -139,10 +156,7 @@ final class CreativeHubSaver
         $requestId = strtolower($requestId);
         $fileSha256 = hash_file('sha256', $file->getRealPath());
         abort_if($fileSha256 === false, 422);
-        $requestSha256 = hash('sha256', json_encode([
-            $app['id'], (int) $folder->id, $name, $source === null ? null : (int) $source->id, $openedSha256, $fileSha256,
-            ...($sourceFile === null ? [] : [(int) $sourceFile->attachment_id]),
-        ], JSON_THROW_ON_ERROR));
+        $requestSha256 = self::newRequestSha256(appId: (string) $app['id'], folderId: (int) $folder->id, name: $name, fileSha256: $fileSha256, sourceId: $source === null ? null : (int) $source->id, openedSha256: $openedSha256, sourceAttachmentId: $sourceFile === null ? null : (int) $sourceFile->attachment_id);
         $finalizationKey = hash('sha256', 'creative-hub:'.$actorId.':'.$requestId);
         $marker = fn () => DB::table('dam_creative_hub_saves')
             ->where('admin_id', $actorId)->where('request_id', $requestId)->first();
@@ -367,6 +381,73 @@ final class CreativeHubSaver
         return app(AssetAccessDecision::class)
             ->for(AccessContext::forAdmin($actor, AccessContext::PURPOSE_EDIT), $stack)
             ->allowed;
+    }
+
+    /**
+     * Why an MP4 or MOV cannot play, or null: its top-level boxes must cover the whole file and include `moov`
+     * (the index a render writes last; a render killed part way leaves `mdat` without it). Other types are not
+     * checked here. Shared by library_save in one request and the finalize job of one in parts.
+     *
+     * @throws \RuntimeException when the file cannot be opened
+     */
+    public static function unplayable(string $extension, string $path, int $length): ?string
+    {
+        if (! in_array($extension, ['mp4', 'mov', 'm4v'], true)) {
+            return null;
+        }
+        $handle = fopen($path, 'rb');
+        if ($handle === false) {
+            throw new \RuntimeException('The file cannot be opened to check it.');
+        }
+        try {
+            $offset = 0;
+            $moov = false;
+            while ($offset + 8 <= $length) {
+                fseek($handle, $offset);
+                $header = (string) fread($handle, 16);
+                $size = unpack('N', substr($header, 0, 4))[1];
+                $type = substr($header, 4, 4);
+                $headerLength = 8;
+                if ($size === 1) {
+                    $headerLength = 16;
+                    $size = $offset + 16 <= $length ? unpack('J', substr($header, 8, 8))[1] : 0;
+                } elseif ($size === 0) {
+                    $size = $length - $offset;
+                }
+                if ($size < $headerLength || $offset + $size > $length) {
+                    return 'its '.preg_replace('/[^\x20-\x7E]/', '?', $type).' box runs past the end of the file (it is cut short).';
+                }
+                $moov = $moov || $type === 'moov';
+                $offset += $size;
+            }
+        } finally {
+            fclose($handle);
+        }
+        if ($offset !== $length) {
+            return 'it ends with '.($length - $offset).' bytes that are not a whole box (it is cut short).';
+        }
+
+        return $moov ? null : 'it has no moov box, the index a finished render writes last.';
+    }
+
+    /** The content gate shared by one-request and chunked Library saves. */
+    public static function libraryContentMatches(string $detectedMime, string $extension, string $path): bool
+    {
+        if (strtolower($extension) === 'dng') {
+            // libmagic normally calls camera DNGs TIFFs. Both MIME results need to carry DNGVersion.
+            return in_array(strtolower($detectedMime), ['image/tiff', 'image/x-adobe-dng'], true)
+                && StackFileName::localFileIsDng(path: $path);
+        }
+
+        if (self::contentMatches(detectedMime: $detectedMime, extension: $extension, path: $path)) {
+            return true;
+        }
+
+        // Blender 3+ saves zstd-compressed by default (Blender 2.x could gzip a save), and finfo names only the
+        // wrapper. The Blender header inside the wrapper decides it, so a .blend saved as Blender writes it is kept.
+        return strtolower($extension) === 'blend'
+            && in_array(strtolower($detectedMime), self::BLEND_WRAPPER_MIMES, true)
+            && (new BlendFileReader)->header(path: $path) !== null;
     }
 
     /**

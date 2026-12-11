@@ -54,7 +54,17 @@
                 @change="onFolderChange"
             />
             
-            <v-dam-explorer-view-toggle :model-value="viewMode" @update:model-value="setView($event)"></v-dam-explorer-view-toggle>
+            <label v-if="viewMode === 'grid'" class="ml-auto flex shrink-0 items-center gap-2 whitespace-nowrap text-xs text-gray-600 dark:text-gray-300">
+                <span>Preview size</span>
+                <input type="range" min="50" max="150" step="5"
+                    :value="tileSize" :aria-valuetext="`${tileSize}%`"
+                    v-on:input="tileSize = $event.target.valueAsNumber" v-on:change="saveTileSize"
+                    class="dam-tile-size-slider h-8 w-20 cursor-ew-resize accent-primary-600 focus-visible:rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-600 dark:accent-primary-400 min-[1024px]:w-28"
+                    data-explorer-tile-size>
+            </label>
+            <div class="shrink-0" :class="viewMode === 'list' ? 'ml-auto' : ''">
+                <v-dam-explorer-view-toggle :model-value="viewMode" @update:model-value="setView($event)"></v-dam-explorer-view-toggle>
+            </div>
 
             
             <div class="shrink-0" data-explorer-more>
@@ -1021,6 +1031,7 @@
                     :class="{ 'flex-1': ! block.grouped }"
                     :directories="block.dirs"
                     :assets="block.assets"
+                    :tile-size="tileSize"
                     :result-total="block.grouped ? null : (meta?.total_assets ?? null)"
                     :result-offset="block.grouped ? 0 : ((meta?.current_page ?? 1) - 1) * (meta?.per_page ?? perPage)"
                     :search-smart="search && ! similarTo ? smartSearch : null"

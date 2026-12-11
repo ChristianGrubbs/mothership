@@ -13,6 +13,7 @@ app.component('v-dam-tab', {
         initialScope:       { type: String, default: 'directory' },
         initialMediaType:   { type: String, default: 'all' },
         clearSavedFilters:  { type: Boolean, default: false },
+        initialRecent:      { type: Boolean, default: false },
         initialViewMode:    { type: String, default: 'grid' },
         initialPage:        { type: Number, default: 1 },
         // null = the tab never chose a size, so the remembered global preference applies; a saved 50 is a choice.
@@ -39,7 +40,11 @@ app.component('v-dam-tab', {
             const remembered = Number(localStorage.getItem('dam_explorer_per_page'));
             if ([50, 100, 150, 200, 250].includes(remembered)) storedPerPage = remembered;
         } catch {}
-        const [initialSortBy, initialSortOrder] = window.MothershipLibraryNavigation.resolveSort(storedSort).split(':');
+        let storedTileSize;
+        try { storedTileSize = localStorage.getItem('dam_explorer_tile_size'); } catch {}
+        const rememberedTileSize = {small: 55, medium: 100, large: 140}[storedTileSize] ?? Number(storedTileSize);
+        const sort = this.initialRecent ? 'created_at:desc' : window.MothershipLibraryNavigation.resolveSort(storedSort);
+        const [initialSortBy, initialSortOrder] = sort.split(':');
         return {
             // P4a (D9): every active typed field, for the bulk "Edit fields" action (editors only).
             fieldDefinitions: [],
@@ -64,6 +69,7 @@ app.component('v-dam-tab', {
             searchInput:  this.initialSearch,
             search:       this.initialSearch,
             viewMode:     storedView || this.initialViewMode,
+            tileSize:     rememberedTileSize >= 50 && rememberedTileSize <= 150 && rememberedTileSize % 5 === 0 ? rememberedTileSize : 100,
             groupBy:      storedGroupBy === 'stack' ? 'stack' : '',
             // VIS-11: on a phone the media chips and the sort/filter row sit behind one "Filter & sort" button.
             phoneFiltersOpen: false,
@@ -1667,6 +1673,10 @@ app.component('v-dam-tab', {
             this.viewMode = mode;
             try { localStorage.setItem('dam_explorer_view_mode', mode); } catch {}
             this.sync();
+        },
+
+        saveTileSize() {
+            try { localStorage.setItem('dam_explorer_tile_size', String(this.tileSize)); } catch {}
         },
 
         findAppliedColumn(columnIndex) {

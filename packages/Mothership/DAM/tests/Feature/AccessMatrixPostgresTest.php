@@ -311,7 +311,7 @@ final class AccessMatrixPostgresTest extends DamTestCase
     {
         $cases = [];
         foreach (['grants', 'lists'] as $model) {
-            foreach (['draft' => 404, 'pending_review' => 404, 'archived' => 410, 'scheduled' => 410, 'expired' => 410, 'trashed' => 410, 'merged' => 410] as $state => $status) {
+            foreach (['draft' => 200, 'pending_review' => 404, 'archived' => 410, 'scheduled' => 410, 'expired' => 410, 'trashed' => 410, 'merged' => 410] as $state => $status) {
                 $cases["{$model} {$state}"] = [$model, $state, $status];
             }
         }
@@ -344,8 +344,9 @@ final class AccessMatrixPostgresTest extends DamTestCase
         $this->get(route('dam.share.asset_file_download', $folderParameters))->assertOk();
         $this->state($asset, $state);
         foreach ($routes as $name) {
-            $response = $this->get(route($name, $parameters));
-            $response->assertStatus($status);
+            // A draft's successful HEAD reads do not add downloads. This PNG has no video proxy.
+            $response = $this->call($state === 'draft' ? 'HEAD' : 'GET', route($name, $parameters));
+            $response->assertStatus($state === 'draft' && $name === 'dam.share.proxy' ? 404 : $status);
             if ($status === 404) {
                 $missing = $this->get(route($name, array_replace($parameters, ['token' => bin2hex(random_bytes(20))])));
                 $this->assertSame($missing->getContent(), $response->getContent(), $name);

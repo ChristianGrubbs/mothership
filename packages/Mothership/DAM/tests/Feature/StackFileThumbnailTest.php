@@ -10,6 +10,7 @@ use Mothership\DAM\Models\AssetFile;
 use Mothership\DAM\Models\Directory;
 use Mothership\DAM\Models\FileObject;
 use Mothership\DAM\Models\Rendition;
+use Mothership\DAM\Services\ContentStore;
 use Mothership\DAM\Services\DirectoryPermissionService;
 use Mothership\DAM\Support\DerivativeImages;
 use Mothership\DAM\Support\StackFileName;
@@ -79,8 +80,9 @@ it('decides which files can show a small picture', function () {
         // A HEIC/HEIF is decoded by libvips for both its small picture and its screen-sized preview.
         ->and(StackFileThumbnail::kind('image/heic', 'IMG_1.heic'))->toBe(StackFileThumbnail::KIND_HEIF)
         ->and(StackFileThumbnail::kind('image/heif; charset=binary', null))->toBe(StackFileThumbnail::KIND_HEIF)
-        // Any other still gets the card's resize attempt (TIFF, PSD), but is not offered as a screen-sized preview.
-        ->and(StackFileThumbnail::kind('image/tiff', 'scan.tif'))->toBe(StackFileThumbnail::KIND_IMAGE)
+        ->and(StackFileThumbnail::kind('image/tiff', 'scan.tif'))->toBe(StackFileThumbnail::KIND_TIFF)
+        ->and(StackFileThumbnail::kind('application/octet-stream', 'scan.tiff'))->toBe(StackFileThumbnail::KIND_TIFF)
+        // Other stills such as PSD only get the card's resize attempt.
         ->and(StackFileThumbnail::kind('image/vnd.adobe.photoshop', 'cover.psd'))->toBe(StackFileThumbnail::KIND_IMAGE);
 });
 
@@ -125,9 +127,10 @@ it('shows the cover tile the stack card\'s own picture, a custom thumbnail inclu
         ->and($this->get($payload['thumbnail_url'])->assertOk()->baseResponse->getFile()->getContent())->toBe('custom-card-art');
 });
 
-it('offers a thumbnail for a stacked TIFF or PSD only once a real raster derivative exists, and never a screen-sized preview', function (string $mime, string $name) use ($attach, $withType, $thumb) {
+it('offers a stacked PSD thumbnail only once a raster derivative exists', function () use ($attach, $withType, $thumb) {
+    $name = 'cover.psd';
     $file = $attach($this, $name, 'bytes of '.$name, $name);
-    $sha = $withType($file, $mime);
+    $sha = $withType($file, 'image/vnd.adobe.photoshop');
     $payload = fn () => collect($this->getJson(route('admin.dam.assets.files.index', $this->asset->id))->assertOk()->json('files'))->keyBy('id')[$file['id']];
 
     // The card's resize failed or has not run: no URL, so the tile keeps its type badge instead of a broken image.
@@ -148,10 +151,7 @@ it('offers a thumbnail for a stacked TIFF or PSD only once a real raster derivat
         ->and($payload()['preview_url'])->toBeNull()
         ->and($decoded[0])->toBe(32)
         ->and($decoded['mime'])->toBe('image/webp');
-})->with([
-    'TIFF' => ['image/tiff', 'scan.tif'],
-    'PSD'  => ['image/vnd.adobe.photoshop', 'cover.psd'],
-]);
+});
 
 it('stops advertising a poster once its file is gone, even though the disk once said it existed', function () use ($attach, $withType, $thumb) {
     $file = $attach($this, 'clip.mp4', 'bytes of clip', 'clip.mp4');
@@ -464,6 +464,20 @@ it('remembers whether a TIFF is a DNG only after reading it, so a failed read is
     // The blob is not in the store yet: the read fails, and the answer is not remembered.
     expect(StackFileName::isDng($object))->toBeFalse();
     Storage::disk(Directory::getAssetDisk())->put($object->path, $head);
+    expect(StackFileName::isDng($object))->toBeTrue();
+});
+
+it('identifies a stored DNG when the stream returns its header in short reads', function () use ($tiffHead, $dngVersion) {
+    $head = $tiffHead([0x0100, $dngVersion]);
+    // Push the IFD past the first 32-byte read without a live object-store dependency.
+    $bytes = substr($head, 0, 4).pack('V', 88).str_repeat("\0", 80).substr($head, 8);
+    $object = new FileObject(['sha256' => hash('sha256', $bytes), 'size' => strlen($bytes), 'mime_type' => 'image/tiff']);
+    [$reader, $writer] = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, 0);
+    stream_set_chunk_size($reader, 32);
+    fwrite($writer, $bytes);
+    fclose($writer);
+    $this->mock(ContentStore::class)->shouldReceive('open')->once()->with($object)->andReturn($reader);
+
     expect(StackFileName::isDng($object))->toBeTrue();
 });
 

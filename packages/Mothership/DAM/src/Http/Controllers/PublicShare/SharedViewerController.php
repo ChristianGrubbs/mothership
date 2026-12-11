@@ -51,6 +51,8 @@ class SharedViewerController extends Controller
 {
     use StreamsZipDownload;
 
+    private const HAS_UPDATE_TIME = 'CASE WHEN updated_at IS NULL THEN 0 ELSE 1 END';
+
     public function __construct(
         protected ShareRepository $shareRepository,
         protected SharedFiles $sharedFiles,
@@ -76,7 +78,7 @@ class SharedViewerController extends Controller
                 return $this->renderNotFound();
             }
 
-            if ($status = $this->unavailableStatus($asset)) {
+            if ($status = $this->unavailableStatus(share: $share, asset: $asset)) {
                 return $status === 410 ? $this->renderGone(share: $share, asset: $asset) : $this->renderNotFound();
             }
 
@@ -93,11 +95,11 @@ class SharedViewerController extends Controller
         }
 
         $directory = $share->directory;
-        if (! $directory) {
+        if (! $directory instanceof Directory) {
             return $this->renderNotFound();
         }
 
-        $assets = $this->subtreeAssetQuery($directory)->visibleCaptures()->withDisplayName()->orderByDesc('updated_at')->paginate(24);
+        $assets = $this->directoryListing($directory)->withDisplayName()->paginate(24);
 
         return view('dam::share.public.directory', [
             'share'      => $share,
@@ -128,7 +130,7 @@ class SharedViewerController extends Controller
         // P4 D2: a collection lists its servable members in position order; a folder its subtree, newest first.
         $listing = $share->share_type === Share::TYPE_COLLECTION
             ? $this->collectionMembers($share)
-            : ($share->directory ? $this->subtreeAssetQuery($share->directory)->visibleCaptures()->withDisplayName()->orderByDesc('updated_at') : null);
+            : ($share->directory instanceof Directory ? $this->directoryListing($share->directory)->withDisplayName() : null);
 
         if ($listing === null) {
             return response()->json(['error' => 'not_found'], 404);
@@ -140,26 +142,29 @@ class SharedViewerController extends Controller
         $paginator = $listing->simplePaginate($perPage, ['*'], 'page', $page);
         $fileCounts = $this->sharedFiles->counts($paginator->getCollection());
 
-        $data = $paginator->getCollection()->map(fn (Asset $asset) => [
-            'id'                  => $asset->id,
-            'file_name'           => $asset->file_name,
-            'display_name'        => $asset->display_name,
-            'file_type'           => $asset->file_type,
-            'extension'           => strtolower((string) $asset->extension),
-            'file_size_formatted' => $asset->file_size
-                ? Number::fileSize((int) $asset->file_size, precision: 1)
-                : '',
-            'file_count'          => $fileCounts[(int) $asset->id] ?? 0,
-            'thumbnail_url'       => route('dam.share.thumbnail', ['token' => $token, 'assetId' => $asset->id]),
-            'view_url'            => route('dam.share.asset_view', ['token' => $token, 'assetId' => $asset->id]),
-            'placeholder_svg'     => asset('storage/dam/grid/'.match ($asset->file_type) {
-                'image'    => 'image.svg',
-                'video'    => 'video.svg',
-                'audio'    => 'audio.svg',
-                'document' => 'file.svg',
-                default    => 'unspecified.svg',
-            }),
-        ])->values();
+        $data = [];
+        foreach ($paginator as $asset) {
+            $data[] = [
+                'id'                  => $asset->id,
+                'file_name'           => $asset->file_name,
+                'display_name'        => $asset->display_name,
+                'file_type'           => $asset->file_type,
+                'extension'           => strtolower((string) $asset->extension),
+                'file_size_formatted' => $asset->file_size
+                    ? Number::fileSize((int) $asset->file_size, precision: 1)
+                    : '',
+                'file_count'          => $fileCounts[(int) $asset->id] ?? 0,
+                'thumbnail_url'       => route('dam.share.thumbnail', ['token' => $token, 'assetId' => $asset->id]),
+                'view_url'            => route('dam.share.asset_view', ['token' => $token, 'assetId' => $asset->id]),
+                'placeholder_svg'     => asset('storage/dam/grid/'.match ($asset->file_type) {
+                    'image'    => 'image.svg',
+                    'video'    => 'video.svg',
+                    'audio'    => 'audio.svg',
+                    'document' => 'file.svg',
+                    default    => 'unspecified.svg',
+                }),
+            ];
+        }
 
         return response()->json([
             'data' => $data,
@@ -183,7 +188,7 @@ class SharedViewerController extends Controller
             return $this->renderNotFound();
         }
 
-        if ($status = $this->unavailableStatus($asset)) {
+        if ($status = $this->unavailableStatus(share: $share, asset: $asset)) {
             return $status === 410 ? $this->renderGone(share: $share, asset: $asset) : $this->renderNotFound();
         }
 
@@ -208,7 +213,7 @@ class SharedViewerController extends Controller
         if ($share->share_type === Share::TYPE_ASSET) {
             $asset = $this->linkedAsset($share);
 
-            if ($asset && ($status = $this->unavailableStatus($asset))) {
+            if ($asset && ($status = $this->unavailableStatus(share: $share, asset: $asset))) {
                 abort($status);
             }
 
@@ -260,7 +265,7 @@ class SharedViewerController extends Controller
             $asset = $this->linkedAsset($share);
             abort_unless($asset && (int) $asset->id === (int) $assetId, 404);
 
-            if ($status = $this->unavailableStatus($asset)) {
+            if ($status = $this->unavailableStatus(share: $share, asset: $asset)) {
                 abort($status);
             }
         } else {
@@ -306,7 +311,7 @@ class SharedViewerController extends Controller
         }
 
         $directory = $share->directory;
-        if (! $directory) {
+        if (! $directory instanceof Directory) {
             return $this->renderNotFound();
         }
 
@@ -315,27 +320,11 @@ class SharedViewerController extends Controller
             return $this->renderNotFound();
         }
 
-        $prevAssetId = $this->subtreeAssetQuery($directory)->visibleCaptures()
-            ->where(fn ($q) => $q
-                ->where('updated_at', '<', $asset->updated_at)
-                ->orWhere(fn ($q) => $q->where('updated_at', $asset->updated_at)->where('id', '<', $asset->id))
-            )
-            ->orderByDesc('updated_at')->orderByDesc('id')
-            ->value('id');
-
-        $nextAssetId = $this->subtreeAssetQuery($directory)->visibleCaptures()
-            ->where(fn ($q) => $q
-                ->where('updated_at', '>', $asset->updated_at)
-                ->orWhere(fn ($q) => $q->where('updated_at', $asset->updated_at)->where('id', '>', $asset->id))
-            )
-            ->orderBy('updated_at')->orderBy('id')
-            ->value('id');
-
         return view('dam::share.public.asset', [
             'share'            => $share,
             'asset'            => $asset,
-            'prevAssetId'      => $prevAssetId,
-            'nextAssetId'      => $nextAssetId,
+            'prevAssetId'      => $this->directoryNeighbour(directory: $directory, asset: $asset, forward: false),
+            'nextAssetId'      => $this->directoryNeighbour(directory: $directory, asset: $asset, forward: true),
             'sharedFiles'      => $this->sharedFiles->present(share: $share, asset: $asset, token: $token, memberAssetId: (int) $asset->id),
         ]);
     }
@@ -372,7 +361,7 @@ class SharedViewerController extends Controller
             return abort(404);
         }
 
-        if ($status = $this->unavailableStatus($asset)) {
+        if ($status = $this->unavailableStatus(share: $share, asset: $asset)) {
             return abort($status);
         }
 
@@ -724,7 +713,39 @@ class SharedViewerController extends Controller
         $this->shareRepository->recordDownload(share: $share, request: $request, subjectId: (int) $asset->id, subjectType: Share::TYPE_ASSET, via: $via, attachmentId: $attachmentId);
     }
 
-    /** A folder link's files: only those out for use now (P2 S3), so an unavailable file is simply not in it. */
+    /**
+     * Newest first, undated last, with id breaking ties in both groups.
+     *
+     * @return Builder<Asset>
+     */
+    private function directoryListing(Directory $directory, bool $forward = true): Builder
+    {
+        $order = $forward ? 'desc' : 'asc';
+
+        return $this->subtreeAssetQuery($directory)->visibleCaptures()
+            ->orderByRaw(self::HAS_UPDATE_TIME.' '.$order)
+            ->orderBy('updated_at', $order)->orderBy('id', $order);
+    }
+
+    private function directoryNeighbour(Directory $directory, Asset $asset, bool $forward): ?int
+    {
+        $compare = $forward ? '<' : '>';
+        $updated = $asset->updated_at;
+
+        return $this->directoryListing(directory: $directory, forward: $forward)
+            ->where(fn ($q) => $q
+                ->whereRaw(self::HAS_UPDATE_TIME.' '.$compare.' ?', [(int) ($updated !== null)])
+                ->when($updated !== null, fn ($q) => $q->orWhere('updated_at', $compare, $updated))
+                ->orWhere(fn ($q) => $q->where('updated_at', $updated)->where('id', $compare, $asset->id))
+            )
+            ->value('id');
+    }
+
+    /**
+     * A folder link's files: only those out for use now (P2 S3), so an unavailable file is simply not in it.
+     *
+     * @return Builder<Asset>
+     */
     protected function subtreeAssetQuery(Directory $directory): Builder
     {
         return Asset::query()
@@ -736,10 +757,10 @@ class SharedViewerController extends Controller
 
     /**
      * P2 S3 for an asset link: null when the asset is out for use; 410 (the expired-link page) when it is archived
-     * or outside its window, as an expired link is, or in the trash (P2 S4); 404 for a draft or one pending review,
-     * which was never out. A link is the same for everyone, so no viewer sees past this, a signed-in owner included.
+     * or outside its window, as an expired link is, or in the trash (P2 S4); 404 for an asset pending review.
+     * Drafts can be served only through their own direct share link.
      */
-    protected function unavailableStatus(Asset $asset): ?int
+    protected function unavailableStatus(Share $share, Asset $asset): ?int
     {
         if ($asset->trashed()) {
             return 410;
@@ -750,7 +771,7 @@ class SharedViewerController extends Controller
             return $status;
         }
 
-        return match ($asset->unavailableBecause()) {
+        return match ($this->gate()->assetUnavailableBecause(share: $share, asset: $asset)) {
             null                                                          => null,
             Asset::AVAILABILITY_DRAFT, Asset::AVAILABILITY_PENDING_REVIEW => 404,
             default                                                       => 410,
@@ -935,7 +956,7 @@ class SharedViewerController extends Controller
      */
     protected function renderGone(Share $share, Asset $asset)
     {
-        return $this->renderExpired(share: $share, notAvailable: $asset->unavailableBecause() === Asset::AVAILABILITY_SCHEDULED);
+        return $this->renderExpired(share: $share, notAvailable: $this->gate()->assetUnavailableBecause(share: $share, asset: $asset) === Asset::AVAILABILITY_SCHEDULED);
     }
 
     protected function renderExpiredOrNotFound(string $token)
@@ -1259,7 +1280,7 @@ class SharedViewerController extends Controller
 
     /**
      * The asset a share route serves, or the answer the link gets instead: the asset link's own asset (404 for a
-     * draft or pending one, 410 for an archived, out-of-window or trashed one), or a folder link's file, which is
+     * pending one, 410 for an archived, out-of-window or trashed one), or a container link's file, which is
      * simply not in it when unavailable. The same resolution download() and assetDownload() make.
      */
     protected function servedAsset(string $token, ?int $assetId): Asset|Response
@@ -1280,7 +1301,7 @@ class SharedViewerController extends Controller
             return $this->renderNotFound();
         }
 
-        if ($status = $this->unavailableStatus($asset)) {
+        if ($status = $this->unavailableStatus(share: $share, asset: $asset)) {
             return $status === 410 ? $this->renderGone(share: $share, asset: $asset) : $this->renderNotFound();
         }
 

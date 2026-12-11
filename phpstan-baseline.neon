@@ -1699,12 +1699,6 @@ parameters:
 			path: packages/Mothership/DAM/src/Http/Controllers/Asset/AssetOptimizationController.php
 
 		-
-			message: '#^Offset ''mime'' on array\{0\: int\<0, max\>, 1\: int\<0, max\>, 2\: int, 3\: string, mime\: string, channels\?\: int, bits\?\: int\} on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
-			count: 1
-			path: packages/Mothership/DAM/src/Http/Controllers/Asset/AssetVectorizationController.php
-
-		-
 			message: '#^Parameter \$comment of method Mothership\\DAM\\Services\\Review\\ReviewComments\:\:resolve\(\) expects Mothership\\DAM\\Models\\AssetComments, Illuminate\\Database\\Eloquent\\Model given\.$#'
 			identifier: argument.type
 			count: 1
@@ -2011,12 +2005,6 @@ parameters:
 			path: packages/Mothership/DAM/src/Http/Controllers/NewUploadsController.php
 
 		-
-			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Builder\:\:visibleCaptures\(\)\.$#'
-			identifier: method.notFound
-			count: 4
-			path: packages/Mothership/DAM/src/Http/Controllers/PublicShare/SharedViewerController.php
-
-		-
 			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:generatePath\(\)\.$#'
 			identifier: method.notFound
 			count: 1
@@ -2029,12 +2017,6 @@ parameters:
 			path: packages/Mothership/DAM/src/Http/Controllers/PublicShare/SharedViewerController.php
 
 		-
-			message: '#^Method Mothership\\DAM\\Http\\Controllers\\PublicShare\\SharedViewerController\:\:resolveDirectoryAsset\(\) should return Mothership\\DAM\\Models\\Asset\|null but returns Illuminate\\Database\\Eloquent\\Model\|null\.$#'
-			identifier: return.type
-			count: 1
-			path: packages/Mothership/DAM/src/Http/Controllers/PublicShare/SharedViewerController.php
-
-		-
 			message: '#^Parameter \#1 \$boolean of function abort_unless expects bool, Mothership\\DAM\\Models\\Share\|null given\.$#'
 			identifier: argument.type
 			count: 1
@@ -2043,7 +2025,7 @@ parameters:
 		-
 			message: '#^Parameter \#1 \$directory of method Mothership\\DAM\\Http\\Controllers\\PublicShare\\SharedViewerController\:\:subtreeAssetQuery\(\) expects Mothership\\DAM\\Models\\Directory, Illuminate\\Database\\Eloquent\\Model given\.$#'
 			identifier: argument.type
-			count: 7
+			count: 2
 			path: packages/Mothership/DAM/src/Http/Controllers/PublicShare/SharedViewerController.php
 
 		-
@@ -2686,12 +2668,6 @@ parameters:
 			message: '#^Negated boolean expression is always true\.$#'
 			identifier: booleanNot.alwaysTrue
 			count: 1
-			path: packages/Mothership/DAM/src/Services/LargeRasterPreviewService.php
-
-		-
-			message: '#^Offset ''mime'' on array\{0\: int\<0, max\>, 1\: int\<0, max\>, 2\: int, 3\: string, mime\: string, channels\?\: int, bits\?\: int\} on left side of \?\? always exists and is not nullable\.$#'
-			identifier: nullCoalesce.offset
-			count: 2
 			path: packages/Mothership/DAM/src/Services/LargeRasterPreviewService.php
 
 		-
