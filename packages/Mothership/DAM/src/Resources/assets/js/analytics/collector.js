@@ -151,7 +151,11 @@ import { errorDetails } from "./error-details.js";
     };
     // A link page's view token comes back with it: the server counts the link's view only then, so a mail scanner
     // that fetches the page without running it is never counted.
-    const viewed = navigation => route && track("route.viewed", 0, c.k ? { route, navigation, view_token: c.k } : { route, navigation });
+    let visit;
+    const viewed = navigation => {
+        visit = navigation;
+        if (route) track("route.viewed", 0, c.k ? { route, navigation, view_token: c.k } : { route, navigation });
+    };
     viewed("document");
     document.addEventListener("mothership:navigate:success", () => {
         route = shown();
@@ -164,9 +168,21 @@ import { errorDetails } from "./error-details.js";
         }
     });
 
-    const error = kind => event => errors++ < 5 && track("client.error.raised", 0, {
-        kind, route: c.o, ...errorDetails({ event, kind, origin: location.origin, pathname: location.pathname }),
-    });
+    const error = kind => event => {
+        if (errors >= 5) return;
+        // A destination script can fail before navigate:success. Read the visible
+        // config now, and ignore opt-out pages without spending the error budget.
+        const current = shown();
+        if (!current) return;
+        errors++;
+        const navigation = current === route ? visit : "spa";
+        const phase = navigation !== "document" ? "navigation"
+            : performance.now() < 1000 ? "startup" : "later";
+        track("client.error.raised", 0, {
+            kind, route: current, navigation, phase,
+            ...errorDetails({ event, kind, origin: location.origin, pathname: location.pathname }),
+        });
+    };
     addEventListener("error", error("error"));
     addEventListener("unhandledrejection", error("rejection"));
 
