@@ -83,12 +83,15 @@ browserTest('the committed collector exports bounded real-browser rejection prop
         await page.goto(origin + '/admin/dam');
         await page.addScriptTag({type: 'module', url: origin + '/themes/dam/build/' + entry.file});
         await page.waitForFunction(() => typeof damTrack === 'function');
+        // Pin just the document clock on each side of the startup boundary. Keep real rejection events and timers.
+        await page.evaluate(() => { performance.now = () => 999; });
         const first = page.waitForResponse(response => response.url() === origin + '/test-ingest');
         await page.addScriptTag({content: 'function realCollectorProbe() { Promise.reject(new TypeError("private-message")); } realCollectorProbe();\n//# sourceURL=' + origin + '/themes/dam/build/assets/diagnostics-collector-Abc123_d.js?private=query'});
         await first;
         const second = page.waitForResponse(response => response.url() === origin + '/test-ingest');
         await page.addScriptTag({content: 'function staleNameProbe() { const e = new Error("private-message\\n    at ' + origin + '/admin/dam:12:34"); const original = e.stack; e.name = "AbortError"; e.stack = original; Promise.reject(e); } staleNameProbe();\n//# sourceURL=' + origin + '/themes/dam/build/assets/diagnostics-collector-Abc123_d.js'});
         await second;
+        await page.evaluate(() => { performance.now = () => 1000; });
         const third = page.waitForResponse(response => response.url() === origin + '/test-ingest');
         await page.addScriptTag({content: 'function namedHeaderProbe() { Promise.reject(new TypeError("x@' + origin + '/admin/dam:12:34")); } namedHeaderProbe();\n//# sourceURL=' + origin + '/themes/dam/build/assets/diagnostics-collector-Abc123_d.js'});
         await third;
@@ -104,11 +107,11 @@ browserTest('the committed collector exports bounded real-browser rejection prop
         assert.equal(events[0].p.bundle, 'diagnostics-collector-Abc123_d.js');
         assert.equal(events[0].p.error_type, 'TypeError');
         assert.ok(events[0].p.line > 0 && events[0].p.column > 0);
-        assert.deepEqual(events[1].p, {kind: 'rejection', route: 'admin.dam.index', error_type: 'AbortError'});
+        assert.deepEqual(events[1].p, {kind: 'rejection', route: 'admin.dam.index', navigation: 'document', phase: 'startup', error_type: 'AbortError'});
         assert.equal(events[2].p.source_kind, 'bundle');
         assert.equal(events[2].p.bundle, 'diagnostics-collector-Abc123_d.js');
         assert.equal(events[2].p.line, 1, 'the named message header must not supply document line12');
-        assert.deepEqual(events[3].p, {kind: 'rejection', route: 'admin.dam.index'});
+        assert.deepEqual(events[3].p, {kind: 'rejection', route: 'admin.dam.index', navigation: 'document', phase: 'later'});
         assert.ok(!JSON.stringify(events).includes('private'));
         assert.deepEqual(errors, []);
         if (process.env.MOTHERSHIP_COLLECTOR_PROBE_EVIDENCE) {
