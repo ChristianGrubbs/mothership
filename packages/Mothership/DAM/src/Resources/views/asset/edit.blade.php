@@ -26,8 +26,7 @@
         <v-dam-file-type-icon initial-type="{{ $asset->file_type }}" initial-extension="{{ strtolower((string) $asset->extension) }}"></v-dam-file-type-icon>
     </x-slot:fileIcon>
 
-    {{-- While another of the stack's files is on show the header offers only the note and "Back to cover"; the rest is
-         kept (hidden) in <v-dam-cover-only>, so its state follows the page and returns with the cover. --}}
+    {{-- The selected member has its own download. Cover actions stay mounted but hidden until the cover returns. --}}
     <x-slot:button-one>
         <v-dam-stack-back></v-dam-stack-back>
         <v-dam-cover-only>
@@ -298,6 +297,9 @@
     @endif
 
     @if (bouncer()->hasPermission('dam.asset.process'))
+        @if (bouncer()->hasPermission('dam.asset.download'))
+            @include('dam::components.batch.watermark-download')
+        @endif
         <x-dam::batch.process-modal :with-clip="true" />
     @endif
 
@@ -572,10 +574,32 @@
 
         <script type="text/x-template" id="v-dam-stack-back-template">
             <div v-if="stackFileShown" class="flex min-w-0 max-w-full flex-wrap items-center gap-2" data-dam-stack-file-bar>
-                <span class="max-w-xs rounded-lg bg-amber-50 px-3 py-1.5 text-xs text-amber-800 dark:bg-amber-900/30 dark:text-amber-200" data-dam-stack-file-note>@lang('dam::app.admin.dam.asset.stack-fan.viewing-stack-file')</span>
-                <button type="button" class="secondary-button !h-8 !gap-1.5 !px-2.5 !py-1 text-xs" data-dam-back-to-cover @click="$emitter.emit('dam:stack-back-to-cover')">@lang('dam::app.admin.dam.asset.stack-fan.back-to-cover')</button>
+                <span v-if="shownFile" class="max-w-xs rounded-lg bg-amber-50 px-3 py-1.5 text-xs text-amber-800 dark:bg-amber-900/30 dark:text-amber-200" data-dam-stack-file-note>@lang('dam::app.admin.dam.asset.stack-fan.viewing-stack-file')</span>
+                <button type="button" class="secondary-button !h-8 !gap-1.5 !px-2.5 !py-1 text-xs" data-dam-back-to-cover v-on:click="backToCover">@lang('dam::app.admin.dam.asset.stack-fan.back-to-cover')</button>
+                @if (bouncer()->hasPermission('dam.asset.download'))
+                    <a v-if="shownFile?.downloadUrl" :href="shownFile.downloadUrl"
+                        class="primary-button !h-8 !gap-1.5 !px-2.5 !py-1 text-xs"
+                        data-dam-member-download data-dam-download
+                        :data-dam-download-name="shownFile.fileName" :data-dam-download-thumb="shownFile.downloadThumb">
+                        <span class="icon-dam-download text-xl" aria-hidden="true"></span>
+                        @lang('dam::app.admin.dam.asset.edit.button.download_original')
+                    </a>
+                @endif
                 <slot :file="shownFile"></slot>
             </div>
+            <button type="button" class="secondary-button !h-8 !gap-1.5 !px-2.5 !py-1 text-xs"
+                data-dam-details-copy-asset-info
+                :disabled="! selectedFile?.file_id || ! selectedFile?.sha256"
+                v-on:click="copySelectedFile">
+                @lang('dam::app.admin.dam.asset.edit.preview-modal.copy-asset-info')
+            </button>
+            @if (bouncer()->hasPermission('dam.asset.process') && bouncer()->hasPermission('dam.asset.download'))
+                <button v-if="selectedFile?.file_type === 'video'" type="button"
+                    class="secondary-button !h-8 !px-2.5 !py-1 text-xs" data-dam-watermark-download
+                    v-on:click="$emitter.emit('dam:watermark-open', selectedFile)">
+                    @lang('dam::app.admin.batch.watermark.title')
+                </button>
+            @endif
         </script>
 
         {{-- On a phone (below sm, 525px) and on any screen 480px tall or less, the header actions after Download
@@ -639,6 +663,70 @@
             app.component('v-dam-stack-back', {
                 mixins: [window._damShownStackFile],
                 template: '#v-dam-stack-back-template',
+                data() {
+                    return { cover: @js($technicalInfo['fileReference'] ?? null) };
+                },
+                computed: {
+                    selectedFile() {
+                        if (this.awaitingMember) return null;
+                        return this.shownFile ? this.shownFile.reference : this.cover;
+                    },
+                },
+                mounted() {
+                    this.$emitter.on('dam-asset-changed', this.changeCover);
+                    this.$emitter.on('dam:stack-default-changed', this.changeDefault);
+                    // The other Details tabs keep ?file= but do not mount the inline viewer.
+                    if (this.awaitingMember && this.otherTab()) this.restoreTabMember();
+                },
+                beforeUnmount() {
+                    this.$emitter.off('dam-asset-changed', this.changeCover);
+                    this.$emitter.off('dam:stack-default-changed', this.changeDefault);
+                },
+                methods: {
+                    otherTab() {
+                        return !! document.querySelector('[data-dam-tab][aria-current="page"]:not([data-dam-tab="preview"])');
+                    },
+                    backToCover() {
+                        if (! this.awaitingMember && ! this.otherTab()) return this.$emitter.emit('dam:stack-back-to-cover');
+                        const url = new URL(window.location.href);
+                        url.searchParams.delete('file');
+                        window.location.assign(url.href);
+                    },
+                    async restoreTabMember() {
+                        const assetId = Number(this.cover?.asset_id);
+                        const ids = new URLSearchParams(window.location.search).getAll('file');
+                        const id = Number(ids[0]);
+                        if (! assetId || ids.length !== 1 || ! /^[1-9]\d*$/.test(ids[0]) || ! Number.isSafeInteger(id)) return;
+                        try {
+                            const {data} = await this.$axios.get(@js(route('admin.dam.assets.files.index', ['asset' => $asset->id])));
+                            const file = data?.files?.find(item => item.stack_member && Number(item.asset_id) === assetId && Number(item.id) === id);
+                            if (! file || ! this.awaitingMember) return;
+                            this.$emitter.emit('dam:stack-file-shown', {
+                                assetId, file: file.is_representative ? null : {
+                                    id, assetId, attachmentId: file.attachment_id, name: file.label, fileName: file.file_name,
+                                    downloadUrl: file.download_url, downloadThumb: file.thumbnail_url, reference: this.reference(file),
+                                },
+                            });
+                        } catch (_) {
+                            // An inaccessible member keeps only Back to cover. Never offer the cover's bytes in its place.
+                        }
+                    },
+                    reference(file) {
+                        return {asset_id: file.asset_id, file_id: file.id, file_name: file.file_name,
+                            file_type: file.playback ? 'video' : file.mime_type?.split('/')[0], sha256: file.sha256};
+                    },
+                    copySelectedFile() {
+                        return window._damCopyForAgent(this.selectedFile, this.$emitter);
+                    },
+                    changeCover(data) {
+                        if (data?.asset?.id) this.cover = data.fileReference ?? null;
+                    },
+                    changeDefault({ assetId, files }) {
+                        if (Number(assetId) !== Number(this.cover?.asset_id)) return;
+                        const file = files?.find(file => file.is_representative && Number(file.asset_id) === Number(assetId));
+                        this.cover = file ? this.reference(file) : null;
+                    },
+                },
             });
 
             app.component('v-edit-asset', {

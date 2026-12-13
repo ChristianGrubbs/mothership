@@ -91,9 +91,22 @@ class WatermarkRecipe extends BaseRecipe
         // The overlay's width as a share of the frame's, kept even; the margin is 3% of the frame's width.
         $overlayWidth = max(2, 2 * (int) round($info->width * (float) $run->params['scale'] / 2));
         $margin = (string) max(0, (int) round($info->width * 0.03));
-        [$x, $y] = array_map(fn (string $axis) => sprintf($axis, $margin), self::POSITIONS[$run->params['position']]);
-        $graph = '[1:v]scale='.$overlayWidth.':-1,format=rgba,colorchannelmixer=aa='.self::num((float) $run->params['opacity'], 2).'[wm];'
-            .'[0:v][wm]overlay=x='.$x.':y='.$y.':format=auto'.($video ? ',format=yuv420p,scale=trunc(iw/2)*2:trunc(ih/2)*2' : '').'[out]';
+        $frame = '[0:v]';
+        $scale = $overlayWidth.':-1';
+        if ($video && isset($run->params['x'], $run->params['y'])) {
+            // The download editor measures travel in the space left after the image. Normalize anamorphic
+            // pixels and use the auto-rotated frame so CSS and the encoded result share a coordinate system.
+            $width = max(2, 2 * (int) round(($info->quarterTurn ? $info->height : $info->width * $info->pixelAspect) / 2));
+            $height = max(2, 2 * (int) round(($info->quarterTurn ? $info->width * $info->pixelAspect : $info->height) / 2));
+            $frame = '[0:v]scale='.$width.':'.$height.',setsar=1[base];[base]';
+            $scale = max(1, (int) round($width * $run->params['scale'])).':'.$height.':force_original_aspect_ratio=decrease';
+            $x = '(W-w)*'.self::num((float) $run->params['x'], 6);
+            $y = '(H-h)*'.self::num((float) $run->params['y'], 6);
+        } else {
+            [$x, $y] = array_map(fn (string $axis) => sprintf($axis, $margin), self::POSITIONS[$run->params['position']]);
+        }
+        $graph = '[1:v]scale='.$scale.',format=rgba,colorchannelmixer=aa='.self::num((float) $run->params['opacity'], 2).'[wm];'
+            .$frame.'[wm]overlay=x='.$x.':y='.$y.':format=auto'.($video ? ',format=yuv420p,scale=trunc(iw/2)*2:trunc(ih/2)*2' : '').'[out]';
         $window = $video && $start !== null ? ['-ss', self::num((float) $start), '-t', self::num((float) $run->params['end'] - (float) $start)] : [];
 
         if ($video) {

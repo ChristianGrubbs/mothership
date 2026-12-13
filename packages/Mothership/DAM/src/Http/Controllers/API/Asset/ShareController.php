@@ -162,7 +162,7 @@ class ShareController extends Controller
 
         DB::transaction(function () use ($share, $payload, $request) {
             if (! empty($payload)) {
-                $share->fill($payload)->save();
+                $this->shareRepository->saveSettings(share: $share, changes: $payload);
             }
 
             if ($request->has('slug')) {

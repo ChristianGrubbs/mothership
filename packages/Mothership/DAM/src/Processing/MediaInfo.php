@@ -15,6 +15,8 @@ final class MediaInfo
         public readonly bool $hasAudio,
         public readonly ?float $fps,
         public readonly float $startTime = 0.0,
+        public readonly bool $quarterTurn = false,
+        public readonly float $pixelAspect = 1.0,
     ) {}
 
     /** @param  array<string, mixed>  $probe  decoded `ffprobe -show_format -show_streams -of json` */
@@ -25,6 +27,8 @@ final class MediaInfo
         $audio = collect($streams)->first(fn ($stream) => ($stream['codec_type'] ?? null) === 'audio');
         $duration = $probe['format']['duration'] ?? $video['duration'] ?? null;
         $fps = null;
+        $rotation = collect($video['side_data_list'] ?? [])->firstWhere('rotation', '!=', null)['rotation'] ?? $video['tags']['rotate'] ?? 0;
+        $pixels = explode(':', (string) ($video['sample_aspect_ratio'] ?? ''));
 
         if (is_string($video['avg_frame_rate'] ?? null) && str_contains($video['avg_frame_rate'], '/')) {
             [$num, $den] = array_map('floatval', explode('/', $video['avg_frame_rate'], 2));
@@ -39,6 +43,8 @@ final class MediaInfo
             hasAudio: $audio !== null,
             fps: $fps,
             startTime: is_numeric($probe['format']['start_time'] ?? null) ? (float) $probe['format']['start_time'] : 0.0,
+            quarterTurn: abs((int) $rotation % 180) === 90,
+            pixelAspect: count($pixels) === 2 && (int) $pixels[0] > 0 && (int) $pixels[1] > 0 ? (int) $pixels[0] / (int) $pixels[1] : 1.0,
         );
     }
 }

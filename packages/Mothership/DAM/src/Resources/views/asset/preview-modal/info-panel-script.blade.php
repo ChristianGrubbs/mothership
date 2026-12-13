@@ -14,6 +14,29 @@
         return window.matchMedia?.('(min-width: 1024px)').matches ?? false;
     };
 
+    // Both Details and Preview copy a pinned revision, even if the file strip was never opened.
+    window._damCopyForAgent = async function (file, emitter) {
+        if (! file?.asset_id || ! file.file_id || ! file.sha256) return;
+        const reference = [
+            'The Mothership Library',
+            'File ' + JSON.stringify(file.file_name),
+            'asset_id=' + file.asset_id,
+            'file_id=' + file.file_id,
+            'SHA-256=' + file.sha256,
+        ].join(' · ');
+
+        try {
+            await navigator.clipboard.writeText(reference);
+        } catch (_) {
+            window.prompt(@js(trans('dam::app.admin.dam.asset.edit.preview-modal.info-copy-failed')), reference);
+            return;
+        }
+        emitter.emit('add-flash', {
+            type: 'success',
+            message: @js(trans('dam::app.admin.dam.asset.edit.preview-modal.asset-info-copied')),
+        });
+    };
+
     window._damInfoPanel = {
         data: {
             isInfoPanelOpen: window._damSavedInfoOpen(),
@@ -74,30 +97,8 @@
         },
 
         methods: {
-            async copyAssetInfo() {
-                const shown = this.previewData;
-                const cover = this.previewVariants?.find(file => file.is_representative);
-                const fileId = shown.variantFileId || cover?.id;
-                const name = shown.variantName || cover?.file_name || shown.file_name;
-                const reference = [
-                    'The Mothership Library',
-                    name ? 'File: ' + JSON.stringify(name) : '',
-                    'asset_id: ' + shown.id,
-                    fileId ? 'file_id: ' + fileId : '',
-                ].filter(Boolean).join('\n');
-
-                try {
-                    await navigator.clipboard.writeText(reference);
-                    this.$emitter.emit('add-flash', {
-                        type: 'success',
-                        message: @js(trans('dam::app.admin.dam.asset.edit.preview-modal.asset-info-copied')),
-                    });
-                } catch (_) {
-                    this.$emitter.emit('add-flash', {
-                        type: 'error',
-                        message: @js(trans('dam::app.admin.dam.asset.edit.preview-modal.info-copy-failed')),
-                    });
-                }
+            copyAssetInfo() {
+                return window._damCopyForAgent(this.previewData?.fileReference, this.$emitter);
             },
 
             // A heading or field that belongs to the whole stack says so while one of its other files is on show.

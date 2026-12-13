@@ -64,6 +64,26 @@ test('Files links carry member and Library context in both inline and Library vi
     }
 });
 
+test('missing member context allows cover actions while invalid or unresolved member links keep them hidden', async () => {
+    const mixin = fs.readFileSync(path.join(root, 'packages/Mothership/DAM/src/Resources/views/asset/stack-shown-script.blade.php'), 'utf8').match(/<script>([\s\S]*?)<\/script>/)[1];
+    const source = fs.readFileSync(path.join(root, 'packages/Mothership/DAM/src/Resources/views/asset/preview-modal.blade.php'), 'utf8');
+    const from = source.indexOf('async restoreRequestedMember()');
+    const restore = replaceCalls(source.slice(from, source.indexOf('openPreview()', from)), () => "'/files/__ASSET__'");
+    const window = {};
+    vm.runInNewContext(mixin, {window});
+    assert.equal(window._damShownStackFile.data().awaitingMember, false);
+    vm.runInNewContext(mixin, {window, URLSearchParams});
+    const shown = window._damShownStackFile;
+    const method = vm.runInNewContext('({' + restore + '})', {window, URLSearchParams}).restoreRequestedMember;
+    for (const search of ['?files', '?file', '?file=', '?file=0', '?file=1e2', '?file=2&file=3', '?file=99']) {
+        window.location = {search};
+        const state = {...shown.data(), previewData: {id: 7}, memberUnavailable: false, $axios: {get: async () => ({data: {files: []}})}};
+        await method.call(state);
+        assert.equal(state.memberUnavailable, search !== '?files', search);
+        assert.equal(shown.computed.stackFileShown.call(state), search !== '?files', search);
+    }
+});
+
 test('reload restores only the requested current member and reports stale, foreign and refused selections explicitly', async () => {
     const source = fs.readFileSync(path.join(root, 'packages/Mothership/DAM/src/Resources/views/asset/preview-modal.blade.php'), 'utf8');
     const from = source.indexOf('async restoreRequestedMember()');

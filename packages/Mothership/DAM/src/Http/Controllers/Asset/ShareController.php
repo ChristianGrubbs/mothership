@@ -268,7 +268,7 @@ class ShareController extends Controller
         // P2 S5b: setting, changing or clearing the password, download-off and creator access need exactly the
         // authority editing the link does (canRevoke() above); an option the request leaves out stays as it is.
         DB::transaction(function () use ($share, $payload) {
-            $share->fill($payload + ShareAccessOptions::columns(request()))->save();
+            $this->shareRepository->saveSettings(share: $share, changes: $payload + ShareAccessOptions::columns(request()));
 
             if (request()->has('slug')) {
                 ShareSlugs::write(share: $share, slug: request()->input('slug'));

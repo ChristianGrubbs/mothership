@@ -6,6 +6,7 @@
  * first request), and a Unity text asset's preview is its first bytes as JSON. Fixtures: GameAssetFixtures.
  */
 
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
@@ -15,6 +16,8 @@ use Mothership\DAM\Jobs\ProcessAssetUpload;
 use Mothership\DAM\Models\Asset;
 use Mothership\DAM\Models\Directory;
 use Mothership\DAM\Models\Share;
+use Mothership\DAM\Services\ContentStore;
+use Mothership\DAM\Services\FigCraftPreview;
 use Mothership\DAM\Services\MetadataExtractionService;
 use Mothership\DAM\Support\DerivativeImages;
 use Mothership\DAM\Support\PreviewKinds;
@@ -42,6 +45,74 @@ function gameAssetFixture(string $name, string $bytes): Asset
         'path'      => 'assets/'.$name,
     ]);
 }
+
+function figCraftArchive(string $name, bool $thumbnail = false, int $version = 1): string
+{
+    $path = test()->scratch.'/drawing.figcraft';
+    $zip = new ZipArchive;
+    $zip->open($path, ZipArchive::CREATE | ZipArchive::OVERWRITE);
+    $zip->addFromString('document.json', json_encode([
+        'format' => 'figcraft', 'version' => $version, 'pages' => [2], 'nodes' => [
+            2 => ['name' => $name, 'children' => [3], 'type' => 'page'],
+            3 => ['name' => 'Variant B', 'width' => 480, 'height' => 320, 'children' => [4]],
+            4 => ['transform' => [1, 0, 0, 1, 30, 14], 'width' => 220, 'height' => 120],
+        ],
+    ]));
+    if ($thumbnail) {
+        ob_start();
+        imagepng(imagecreatetruecolor(40, 28));
+        $zip->addFromString('thumbnail.png', ob_get_clean());
+    }
+    $zip->close();
+
+    return file_get_contents($path);
+}
+
+it('shows a FigCraft thumbnail and a different stacked layout without exposing the archive or its markup', function () {
+    $this->loginAsAdmin();
+    $original = figCraftArchive(name: 'Cover', thumbnail: true);
+    $asset = gameAssetFixture('drawing.figcraft', $original);
+    $asset->directories()->attach(Directory::create(['name' => 'Drawing '.uniqid()])->id);
+    $source = $this->getJson(route('admin.dam.assets.show', $asset->id))->assertOk()->json();
+    expect($source['playbackSource']['kind'])->toBe('image');
+    foreach ([$source['previewPath'], $source['playbackSource']['url'], route('admin.dam.file.thumbnail', ['path' => urlencode($asset->path)])] as $url) {
+        $this->get($url)->assertOk()->assertHeader('Content-Type', 'image/svg+xml')
+            ->assertSee('Embedded thumbnail')->assertSee('data:image/png;base64,')->assertSee('Cover');
+    }
+
+    $bytes = figCraftArchive(name: 'Sheet <script>bad()</script>');
+    $member = $this->postJson('/'.config('app.admin_url').'/dam/assets/'.$asset->id.'/files', [
+        'file' => UploadedFile::fake()->createWithContent('second.figcraft', $bytes), 'role' => 'sidecar', 'label' => 'second.figcraft',
+    ])->assertCreated()->json();
+    $files = collect($this->getJson(route('admin.dam.assets.files.index', $asset->id))->assertOk()->json('files'))->keyBy('id');
+    foreach (['preview_url', 'thumbnail_url'] as $field) {
+        $this->get($files[$member['id']][$field])->assertOk()
+            ->assertHeader('Content-Type', 'image/svg+xml')
+            ->assertSee('Page layout')->assertSee('Sheet <script>bad()</script>')->assertDontSee('<script>', false)
+            ->assertSee('Variant B')->assertSee('480 × 320')->assertDontSee('Cover');
+    }
+    $link = Share::factory()->forAsset($asset->id)->create(['allow_download' => false]);
+    $this->get(route('dam.share.preview', $link->urlToken()))->assertForbidden();
+    expect($this->disk->get($asset->path))->toBe($original);
+});
+
+it('stages an unsupported FigCraft revision only once even with a valid thumbnail', function () {
+    $store = Mockery::mock(ContentStore::class)->makePartial();
+    $store->shouldReceive('localPath')->once()->passthru();
+    $asset = gameAssetFixture('unsupported.figcraft', figCraftArchive(name: 'Later', thumbnail: true, version: 2));
+    $object = $store->current($asset);
+    expect((new FigCraftPreview($store))->response($object))->toBeNull()
+        ->and((new FigCraftPreview($store))->response($object))->toBeNull();
+});
+
+it('retries a FigCraft preview after a temporary staging failure', function () {
+    $asset = gameAssetFixture('retry.figcraft', figCraftArchive(name: 'Recovered'));
+    $object = app(ContentStore::class)->current($asset);
+    $offline = Mockery::mock(ContentStore::class)->makePartial();
+    $offline->shouldReceive('localPath')->once()->andThrow(new RuntimeException('temporary outage'));
+    expect((new FigCraftPreview($offline))->response($object))->toBeNull()
+        ->and(app(FigCraftPreview::class)->response($object)?->getContent())->toContain('Recovered');
+});
 
 it('queues the game-asset job when a Blender file or Unity package is processed', function (string $name, bool $queued) {
     $asset = gameAssetFixture($name, 'bytes');

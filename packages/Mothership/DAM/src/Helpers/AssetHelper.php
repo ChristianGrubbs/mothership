@@ -12,6 +12,7 @@ use Mothership\DAM\Services\WebPageInspector;
 use Mothership\DAM\Services\WebPageTelemetry;
 use Mothership\DAM\Support\AdobeFormats;
 use Mothership\DAM\Support\PreviewKinds;
+use Mothership\DAM\Support\StackFileThumbnail;
 use Mothership\DAM\Support\UploadRefusal;
 
 class AssetHelper
@@ -115,7 +116,8 @@ class AssetHelper
             }
         }
 
-        if ($extension === 'dng' || str_contains($mimeType, 'image')) {
+        if ($extension === 'dng' || str_contains($mimeType, 'image')
+            || in_array(StackFileThumbnail::kind($mimeType, 'file.'.$extension), [StackFileThumbnail::KIND_HEIF, StackFileThumbnail::KIND_TIFF], true)) {
             return 'image';
         } elseif (str_contains($mimeType, 'video')) {
             return 'video';
@@ -156,7 +158,7 @@ class AssetHelper
     {
         $extension = strtolower($extension);
 
-        $imageExtensions = ['jpg', 'jpeg', 'png', 'gif', 'svg', 'bmp', 'webp', 'tiff', 'tif', 'jfif', 'dng'];
+        $imageExtensions = ['jpg', 'jpeg', 'png', 'gif', 'svg', 'bmp', 'webp', 'tiff', 'tif', 'jfif', 'dng', 'heic', 'heif'];
         $videoExtensions = ['mp4', 'mkv', 'avi', 'mov', 'flv'];
         $audioExtensions = ['mp3', 'wav', 'aac', 'flac'];
         $documentExtensions = ['pdf', 'doc', 'docx', 'txt', 'rtf', 'odt'];
@@ -227,8 +229,8 @@ class AssetHelper
             return $previewUrl;
         }
 
-        // A browser cannot decode a HEIC/HEIF, so its preview must pass through the derivative the route makes.
-        if (preg_match('#^image/hei[cf]\b#i', (string) $object->mime_type) === 1) {
+        // Keep stills that need decoding on the derivative route even when the original is remote.
+        if (in_array(StackFileThumbnail::kind($object->mime_type, $path), [StackFileThumbnail::KIND_HEIF, StackFileThumbnail::KIND_TIFF], true)) {
             return $previewUrl;
         }
 

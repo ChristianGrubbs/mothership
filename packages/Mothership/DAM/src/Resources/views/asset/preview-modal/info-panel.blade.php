@@ -13,6 +13,7 @@
             type="button"
             class="secondary-button min-h-11 shrink-0 text-xs"
             data-dam-copy-asset-info
+            :disabled="! previewData.fileReference?.file_id || ! previewData.fileReference?.sha256 || isLoading"
             v-on:click="copyAssetInfo()"
         >{{ trans('dam::app.admin.dam.asset.edit.preview-modal.copy-asset-info') }}</button>
         <button

@@ -34,6 +34,7 @@ use Mothership\DAM\Services\Organization\LibraryListing;
 use Mothership\DAM\Services\Organization\LibraryOrganizationFilters;
 use Mothership\DAM\Services\Organization\SavedSearchService;
 use Mothership\DAM\Services\Organization\VisibleAssets;
+use Mothership\DAM\Services\RoleBuilder;
 use Mothership\DAM\Services\VideoProxyStatus;
 use Mothership\DAM\Support\AdobeFormats;
 use Mothership\DAM\Support\SearchTerms;
@@ -473,6 +474,10 @@ class ExplorerDataController extends Controller
                 $asset->attachment_size = (int) $asset->attachment_size;
                 // P2 S3: the card's badge for a file the owner, an editor or a full admin sees though it is not out for use.
                 $asset->unavailable = $asset->unavailableBecause();
+                if ($asset->unavailable === Asset::AVAILABILITY_DRAFT) {
+                    $asset->can_approve = bouncer()->hasPermission('dam.asset.update')
+                        && bouncer()->hasPermission('dam.asset.edit') && app(RoleBuilder::class)->mayChange($asset);
+                }
                 $asset->unavailable_label = $asset->unavailable ? trans('dam::app.admin.dam.asset.availability.badges.'.$asset->unavailable) : null;
                 $custom = json_decode($asset->custom_thumbnail ?? 'null', true);
                 $asset->has_custom_thumbnail = is_array($custom) && ! empty($custom['revision']);

@@ -27,6 +27,13 @@ not serve `MOTHERSHIP_OPTIMIZER_API`.
 
 `MOTHERSHIP_HOME` overrides `/srv/mothership`.
 
+**Watermarked downloads require shared storage.** FPM, every worker consuming
+`video-preview` and the scheduler must share the same writable `storage/app`
+mount and Laravel cache. Check the mount sources on all three before deploying.
+The worker writes a temporary MP4 under `storage/app/dam-watermarks`, FPM
+serves it for one hour after rendering, and the scheduler removes expired
+directories every five minutes. This mount is required even with remote asset storage.
+
 ## How it differs from macOS
 
 - **Private network.** The Docker bridge `mothership-private` (interface

@@ -16,6 +16,7 @@ use Mothership\Core\Http\Middleware\UsePublicOrigin;
 use Mothership\DAM\Http\Middleware\AssignRequestId;
 use Mothership\DAM\Http\Middleware\RecordHomePresence;
 use Mothership\DAM\Http\Middleware\SignalDownloadStartCookies;
+use Mothership\DAM\Processing\WatermarkDownloads;
 use Mothership\Installer\Http\Middleware\CanInstall;
 
 $toList = static fn (?string $value): array => array_values(array_unique(array_filter(
@@ -64,6 +65,7 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withSchedule(function (Schedule $schedule): void {
+        $schedule->call([WatermarkDownloads::class, 'expire'])->name('dam:watermarks:expire')->everyFiveMinutes()->onOneServer();
         $schedule->onOneServer()
             ->withoutOverlapping()
             ->runInBackground()
@@ -88,6 +90,7 @@ return Application::configure(basePath: dirname(__DIR__))
                 // P2 S4: assets trashed more than 30 days ago are deleted for good, through the same reclaim a
                 // delete always used.
                 $schedule->command('dam:trash:purge')->dailyAt('03:00');
+                $schedule->command('dam:selection-links:prune')->dailyAt('03:05');
                 // Security-event retention the operator set (Q1): full IP 90 days, rows 1 year. `audits` has no
                 // period, so dam:audits:prune is never scheduled.
                 $schedule->command('dam:security-events:prune')->dailyAt('03:10');

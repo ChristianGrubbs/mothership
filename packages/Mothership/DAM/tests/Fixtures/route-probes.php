@@ -176,6 +176,8 @@ return [
     'admin.dam.assets.index'                    => [$s3Library, $trashedLibrary],
     'admin.dam.assets.related'                  => [['Feature/RelatedAssetsTest.php', 'never shows or counts a hidden asset, and answers a hidden seed like a missing one']],
     'admin.dam.batches.show'                    => [$p6Batch],
+    'admin.dam.watermarks.options'              => [['Feature/BatchProcessingTest.php', 'isolates watermark downloads and layouts by account and rejects inaccessible images']],
+    'admin.dam.watermarks.show'                 => [['Feature/BatchProcessingTest.php', 'isolates watermark downloads and layouts by account and rejects inaccessible images']],
     'admin.dam.collections.data'                => [$p4cServed, $p4cStranger, $p4cUnservable],
     'admin.dam.collections.list'                => [$p4cStranger, $p4cUnservable],
     'admin.dam.configuration.capture.preview'   => [$hiddenFolderEndpoints],

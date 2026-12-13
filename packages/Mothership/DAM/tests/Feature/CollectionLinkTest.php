@@ -59,6 +59,145 @@ function p4cLinkRoutes(string $token, int $assetId): array
     ];
 }
 
+it('shares only the reviewed selection in order, without later including approved drafts', function () {
+    $draft = p4cImage($this->owner, ['availability' => Asset::AVAILABILITY_DRAFT]);
+    $hidden = p4cImage(p4cMember());
+    $ids = [$this->second->id, $draft->id, $hidden->id, $this->first->id];
+    $preview = route('admin.dam.collections.selection.preview');
+    $publish = route('admin.dam.collections.selection.link');
+    $this->actingAs(p4cMember(), 'admin')->postJson($preview, ['asset_ids' => $ids])->assertForbidden();
+    $before = AssetCollection::count();
+    $review = $this->actingAs($this->owner, 'admin')->postJson($preview, ['asset_ids' => $ids])
+        ->assertOk()->assertJsonPath('excluded', [$draft->id, $hidden->id])
+        ->assertJsonPath('included', [$this->second->id, $this->first->id])->assertDontSee($hidden->file_name);
+    $payload = ['review_id' => $review->json('review_id'), 'allow_download' => true, 'skip_excluded' => true];
+    $this->postJson($publish, array_replace($payload, ['skip_excluded' => false]))->assertStatus(409);
+    $this->actingAs(p4cMember(P4C_OWNER_KEYS), 'admin')->postJson($publish, $payload)->assertStatus(409);
+    expect(AssetCollection::count())->toBe($before);
+    $created = $this->actingAs($this->owner, 'admin')->postJson($publish, $payload)->assertCreated();
+    $this->postJson($publish, $payload)->assertStatus(409);
+    expect(AssetCollection::count())->toBe($before + 1);
+    $draft->update(['availability' => Asset::AVAILABILITY_AVAILABLE]);
+    $token = $created->json('link.token');
+    $routes = p4cLinkRoutes($token, $this->first->id);
+    expect(collect(p4cGet($routes['list'])->assertOk()->json('data'))->pluck('id')->all())->toBe([$this->second->id, $this->first->id]);
+    expect(array_map('basename', p4cZipEntries(p4cBody(p4cGet($routes['zip'])->assertOk()))))
+        ->toEqualCanonicalizing([$this->second->file_name, $this->first->file_name]);
+    p4cGet($routes['download'])->assertOk();
+    p4cGet(p4cLinkRoutes($token, $draft->id)['download'])->assertNotFound();
+    Share::findOrFail($created->json('link.id'))->update(['revoked_at' => now()]);
+    p4cGet($routes['download'])->assertGone();
+});
+
+it('refuses a stale selection before creating the collection and leaves preview-only links closed to downloads', function () {
+    $ids = [$this->first->id, $this->second->id];
+    $preview = route('admin.dam.collections.selection.preview');
+    $publish = route('admin.dam.collections.selection.link');
+    $this->actingAs($this->owner, 'admin');
+    $review = $this->postJson($preview, ['asset_ids' => $ids])->assertOk();
+    $payload = ['review_id' => $review->json('review_id'), 'allow_download' => false, 'skip_excluded' => false];
+    $before = AssetCollection::count();
+    $this->first->update(['availability' => Asset::AVAILABILITY_ARCHIVED]);
+    $this->postJson($publish, $payload)->assertStatus(409);
+    expect(AssetCollection::count())->toBe($before);
+    $this->first->update(['availability' => Asset::AVAILABILITY_AVAILABLE]);
+    $payload['review_id'] = $this->postJson($preview, ['asset_ids' => $ids])->assertOk()->json('review_id');
+    $created = $this->postJson($publish, $payload)->assertCreated();
+    $routes = p4cLinkRoutes($created->json('link.token'), $this->first->id);
+    p4cGet($routes['list'])->assertOk();
+    p4cGet($routes['download'])->assertForbidden();
+    p4cGet($routes['zip'])->assertForbidden();
+});
+
+function p4cSelectionLink(): Share
+{
+    $review = test()->actingAs(test()->owner, 'admin')->postJson(route('admin.dam.collections.selection.preview'),
+        ['asset_ids' => [test()->first->id, test()->second->id]])->assertOk();
+    $created = test()->postJson(route('admin.dam.collections.selection.link'),
+        ['review_id' => $review->json('review_id'), 'allow_download' => true, 'skip_excluded' => false])->assertCreated();
+
+    return Share::findOrFail($created->json('link.id'));
+}
+
+it('honours changes in Shared links past the original selection expiry without extending an ordinary collection', function () {
+    $extended = p4cSelectionLink();
+    $permanent = p4cSelectionLink();
+    $unchanged = p4cSelectionLink();
+    $this->collection->update(['expires_at' => now()->addDays(30)]);
+    [$ordinary, $token] = p4cLink($this->collection, $this->owner);
+    $update = fn (Share $share, array $settings) => $this->patchJson(route('admin.dam.shared-links.update', $share->id), $settings);
+    $update($permanent, ['no_expiry' => true])->assertUnprocessable();
+    expect($permanent->collection->expires_at)->not->toBeNull();
+    $update($permanent, ['no_expiry' => true, 'public_link_confirmed' => true])->assertOk();
+    $update($extended, ['expiry_days' => 60, 'allow_download' => false])->assertOk();
+    $update($unchanged, ['name' => 'Renamed'])->assertOk();
+    $update($ordinary, ['expiry_days' => 60])->assertOk();
+
+    $routes = p4cLinkRoutes($extended->urlToken(), $this->first->id);
+    $permanentUrl = p4cLinkRoutes($permanent->urlToken(), $this->first->id)['list'];
+    $this->travel(31)->days();
+    $this->artisan('dam:selection-links:prune')->assertSuccessful();
+    p4cGet($routes['list'])->assertOk();
+    p4cGet($routes['download'])->assertForbidden();
+    p4cGet($permanentUrl)->assertOk();
+    p4cGet(p4cLinkRoutes($token, $this->first->id)['list'])->assertNotFound();
+    expect($unchanged->fresh())->toBeNull();
+
+    $this->travel(30)->days();
+    $this->artisan('dam:selection-links:prune')->assertSuccessful();
+    expect($extended->fresh())->toBeNull()
+        ->and($ordinary->fresh())->not->toBeNull();
+    p4cGet($permanentUrl)->assertOk();
+});
+
+it('keeps selection expiry in sync on reauthorization and API edits, including rollback on an invalid slug', function () {
+    $renewed = p4cSelectionLink();
+    $api = p4cSelectionLink();
+    $full = p4cFullAdmin();
+    $this->actingAs($full, 'admin')->patchJson(route('admin.dam.shared-links.revoke', $renewed->id))->assertOk();
+    $this->patchJson(route('admin.dam.shared-links.reauthorize', $renewed->id), [
+        'public_link_confirmed' => true, 'expiry_days' => 45,
+    ])->assertOk()->assertJsonPath('success', true);
+    $url = route('admin.api.dam.shares.update', $api->id);
+    $this->withHeaders(p4cApiHeaders($full))
+        ->putJson($url, ['expiry_days' => 50])->assertOk();
+    $this->putJson($url, ['expiry_days' => 1, 'slug' => 'cannot-assign-to-collection'])->assertUnprocessable();
+
+    $this->travel(31)->days();
+    $this->artisan('dam:selection-links:prune')->assertSuccessful();
+    foreach ([$renewed, $api] as $share) {
+        p4cGet(p4cLinkRoutes($share->urlToken(), $this->first->id)['list'])->assertOk();
+    }
+});
+
+it('expires and removes only disposable selections, retaining originals and repurposed collections', function () {
+    $old = p4cSelectionLink();
+    $repurposed = p4cSelectionLink();
+    $changed = AssetCollection::findOrFail($repurposed->target_id);
+    app(CollectionService::class)->update(collection: $changed, actor: $this->owner, data: ['name' => 'Keep']);
+    $edited = p4cSelectionLink();
+    $third = p4cImage($this->owner, name: 'third');
+    p4cAdd($edited->collection, $this->owner, [$third]);
+    $revoked = p4cSelectionLink();
+    $this->actingAs(p4cFullAdmin(), 'admin')->patchJson(route('admin.dam.shared-links.revoke', $revoked->id))->assertOk();
+    [$replacement] = p4cLink($revoked->collection, $this->owner);
+    $this->collection->update(['expires_at' => now()->addDay()]);
+    $this->artisan('dam:selection-links:prune')->assertSuccessful();
+    $url = p4cLinkRoutes($old->urlToken(), $this->first->id)['list'];
+    p4cGet($url)->assertOk();
+    $this->travel(31)->days();
+    p4cGet($url)->assertNotFound();
+    $this->artisan('dam:selection-links:prune')->assertSuccessful();
+    expect(AssetCollection::find($old->target_id))->toBeNull()
+        ->and(Share::find($old->id))->toBeNull()
+        ->and($changed->fresh()->name)->toBe('Keep')
+        ->and($edited->fresh()->collection->memberRows()->pluck('asset_id')->all())->toContain($third->id)
+        ->and($replacement->fresh()->collection->id)->toBe($revoked->target_id)
+        ->and($this->collection->fresh())->not->toBeNull()
+        ->and($this->first->fresh())->not->toBeNull()
+        ->and($this->second->fresh())->not->toBeNull();
+});
+
 it('stores only a hash of the link token and shows the servable members in position order, nothing else', function () {
     [$share, $token] = p4cLink($this->collection, $this->owner);
     $row = DB::table('dam_shares')->where('id', $share->id)->first();

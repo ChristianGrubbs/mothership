@@ -96,7 +96,7 @@ async function mountInfo(run) {
             const definition = window._damInfoPanel;
             const app = Vue.createApp({
                 template: `<div>${panel}</div>`,
-                data() { return {...definition.data, isInfoPanelOpen: true, infoData: info, infoAssetId: 7, previewData: {...cover}, previewVariants: [stackedFile]}; },
+                data() { return {...definition.data, isLoading: false, isInfoPanelOpen: true, infoData: info, infoAssetId: 7, previewData: {...cover}, previewVariants: [stackedFile]}; },
                 computed: definition.computed,
                 methods: {...definition.methods, toggleInfoPanel() {}, onInfoFieldsSaved() {}, reviewAiTag() {}},
             });
@@ -120,14 +120,19 @@ browserTest('copies the Library reference for the selected stack file', async ()
                 configurable: true,
                 value: { writeText: async (text) => { window.copiedAsset = text; } },
             });
-            window.vm.previewVariants = [{ id: 41, is_representative: true, file_name: 'cover.png' }];
+            window.vm.previewVariants = [];
+            window.vm.previewData.fileReference = {asset_id: 7, file_id: 41, file_name: 'cover.png', sha256: 'c0ffee'};
         });
         const copy = page.locator('[data-dam-copy-asset-info]');
         await copy.click();
-        assert.match(await page.evaluate(() => window.copiedAsset), /"cover\.png"\nasset_id: 7\nfile_id: 41$/);
-        await page.evaluate(() => Object.assign(window.vm.previewData, { variantName: 'selected.tif', variantFileId: 42 }));
+        assert.match(await page.evaluate(() => window.copiedAsset), /"cover\.png" · asset_id=7 · file_id=41 · SHA-256=c0ffee$/);
+        await page.evaluate(file => {
+            window.showFile(file);
+            navigator.clipboard.writeText = async () => { throw new Error('Denied'); };
+            window.prompt = (_, text) => { window.manualCopy = text; };
+        }, {...stackedFile, asset_id: 11, file_name: 'cover.png'});
         await copy.click();
-        assert.match(await page.evaluate(() => window.copiedAsset), /"selected\.tif"\nasset_id: 7\nfile_id: 42$/);
+        assert.match(await page.evaluate(() => window.manualCopy), /"cover\.png" · asset_id=11 · file_id=3 · SHA-256=beef$/);
     });
 });
 

@@ -82,15 +82,19 @@ function bladeFixturesRender(): array
 
     $files = [];
     foreach ([
-        'asset-picker'  => [$library, 'v-dam-asset-picker-template'],
-        'dropdown'      => [$home, 'v-dropdown-template'],
-        'explorer-tab'  => [$library, 'v-dam-tab-template'],
-        'explorer-grid' => [$library, 'v-dam-explorer-grid-template'],
-        'explorer-list' => [$library, 'v-dam-explorer-list-template'],
-        'folder-picker' => [$library, 'v-dam-folder-picker-template'],
+        'asset-picker'   => [$library, 'v-dam-asset-picker-template'],
+        'dropdown'       => [$home, 'v-dropdown-template'],
+        'explorer-tab'   => [$library, 'v-dam-tab-template'],
+        'explorer-grid'  => [$library, 'v-dam-explorer-grid-template'],
+        'explorer-list'  => [$library, 'v-dam-explorer-list-template'],
+        'explorer-ctx'   => [$library, 'v-dam-explorer-ctx-template'],
+        'selection-link' => [$library, 'v-dam-selection-link-template'],
+        'folder-picker'  => [$library, 'v-dam-folder-picker-template'],
     ] as $name => [$document, $templateId]) {
         $parts = bladeFixturesComponent($document, $templateId);
-        $files["{$name}.template.html"] = $parts['template'];
+        $files["{$name}.template.html"] = $name === 'explorer-ctx'
+            ? preg_replace('/^[ \t]+$/m', '', $parts['template'])
+            : $parts['template'];
         $files["{$name}.js"] = $parts['script'];
     }
 

@@ -29,7 +29,7 @@ final class StackFileThumbnail
     ];
 
     /** HEIC and HEIF stills. */
-    private const HEIF_MIMES = ['image/heic', 'image/heif'];
+    private const HEIF_MIMES = ['image/heic', 'image/heif', 'image/x-heic', 'image/x-heif'];
 
     /**
      * The stored types the preview modal opens in the 3D viewer (grid-preview-modal's `variantPreviewData`
@@ -90,11 +90,16 @@ final class StackFileThumbnail
             return self::KIND_RASTER;
         }
 
-        if (in_array($mime, self::HEIF_MIMES, true)) {
+        $generic = in_array($mime, ['', 'application/octet-stream', 'binary/octet-stream'], true);
+        if ($extension === PreviewKinds::FIGCRAFT && ($generic || in_array($mime, ['application/zip', 'application/x-zip-compressed'], true))) {
+            return PreviewKinds::FIGCRAFT;
+        }
+
+        if (in_array($mime, self::HEIF_MIMES, true) || ($generic && in_array($extension, ['heic', 'heif'], true))) {
             return self::KIND_HEIF;
         }
 
-        if ($mime === 'image/tiff' || (in_array($mime, ['', 'application/octet-stream', 'binary/octet-stream'], true) && in_array($extension, ['tif', 'tiff'], true))) {
+        if (in_array($mime, ['image/tiff', 'image/x-tiff', 'image/tif'], true) || ($generic && in_array($extension, ['tif', 'tiff'], true))) {
             return self::KIND_TIFF;
         }
 
@@ -113,7 +118,10 @@ final class StackFileThumbnail
             return self::KIND_DNG;
         }
 
-        return self::kind($file->fileObject?->mime_type, $file->label ?: $asset->file_name);
+        // An unlabelled generic sidecar cannot inherit the cover's format.
+        $label = $file->attachment?->is_representative ? $asset->file_name : $file->label;
+
+        return self::kind($file->fileObject?->mime_type, $label);
     }
 
     /**
@@ -123,9 +131,9 @@ final class StackFileThumbnail
     public static function previewable(AssetFile $file, Asset $asset): bool
     {
         return match (self::kindOf($file, $asset)) {
-            self::KIND_DNG, self::KIND_HEIF, self::KIND_TIFF => true,
-            self::KIND_RASTER                                => self::mime($file->fileObject?->mime_type) !== 'image/gif',
-            default                                          => false,
+            self::KIND_DNG, self::KIND_HEIF, self::KIND_TIFF, PreviewKinds::FIGCRAFT => true,
+            self::KIND_RASTER                                                        => self::mime($file->fileObject?->mime_type) !== 'image/gif',
+            default                                                                  => false,
         };
     }
 

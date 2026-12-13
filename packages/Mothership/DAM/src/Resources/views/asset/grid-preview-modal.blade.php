@@ -467,6 +467,7 @@
                             const asset   = payload.asset || {};
 
                             this.previewData = {
+                                fileReference:         payload.fileReference ?? null,
                                 id:                    asset.id,
                                 file_name:             asset.file_name,
                                 display_name:          asset.display_name,

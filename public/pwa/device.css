@@ -34,6 +34,10 @@ html.dark { background-color: #17181c; }
 
 /* Touch screens: the folder tree's rows, the subfolder toggle and small inline links were 12-20px tall. */
 @media (pointer: coarse) {
+    [data-dam-stack-file-bar] :is(button, a),
+    [data-dam-details-copy-asset-info],
+    [data-dam-watermark-download],
+    [data-dam-explorer-menu] [role="menuitem"] { min-height: 44px; }
     .dam-directory-label,
     [data-explorer-sidebar] button.text-sm { min-height: 44px; }
     input[type="checkbox"]:not(.sr-only) { min-width: 20px; min-height: 20px; }
@@ -58,7 +62,45 @@ html.dark { background-color: #17181c; }
    row (Help) can be scrolled into reach. --tabbar-space is 0 outside the phone form of the shell. */
 [data-nav-drawer-list] { padding-bottom: var(--tabbar-space, 0px); }
 
+/* Keep the full selection review reachable on a short screen. Native dialog focus and Escape still apply. */
+[data-dam-explorer-menu], [data-dam-selection-link] {
+    max-height: calc(100vh - 1rem);
+    max-height: calc(100dvh - 1rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+[data-dam-selection-link] {
+    margin: auto;
+    width: min(27rem, calc(100vw - 2rem));
+    overflow-wrap: anywhere;
+}
+[data-dam-selection-link]::backdrop { background-color: rgb(15 23 42 / .48); }
+[data-dam-selection-link] :is(button, label, input[type="text"]) { min-height: 44px; }
+[data-dam-detail-actions] { min-width: 0; max-width: 100%; }
+
 /* ---- Fold layer ------------------------------------------------------------------------------------------------ */
+
+html[data-fold="columns"] [data-dam-detail-header] {
+    display: grid;
+    grid-template-columns: minmax(0, calc(var(--fold-start) - .5rem)) minmax(0, 1fr);
+    column-gap: calc(var(--fold-gap) + 1rem);
+}
+html[data-fold="rows"] [data-dam-detail-header] {
+    display: grid;
+    grid-template-rows: minmax(var(--fold-top), auto) auto;
+    row-gap: calc(var(--fold-gap) + .5rem);
+    align-items: start;
+}
+html[data-fold="columns"] :is([data-dam-selection-link], [data-dam-explorer-menu]) {
+    left: calc(var(--seg-trailing-left) + .5rem) !important;
+    right: auto;
+    max-width: calc(var(--seg-trailing-width) - 1rem);
+}
+html[data-fold="rows"] :is([data-dam-selection-link], [data-dam-explorer-menu]) {
+    top: calc(var(--seg-b-top) + .5rem) !important;
+    bottom: auto;
+    max-height: calc(var(--seg-b-height) - 1rem);
+}
 
 /* Generic dialogs (x-admin::modal). Book: centre on the trailing segment, where they stay when the device closes.
    Laptop: centre on the lower segment, the one in reach. Never across the fold. */

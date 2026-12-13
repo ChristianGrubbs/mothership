@@ -34,6 +34,7 @@ use Mothership\DAM\Http\Controllers\Asset\ShareController;
 use Mothership\DAM\Http\Controllers\Asset\TagController;
 use Mothership\DAM\Http\Controllers\Asset\UploadController;
 use Mothership\DAM\Http\Controllers\Asset\VideoProxyController;
+use Mothership\DAM\Http\Controllers\Asset\WatermarkDownloadController;
 use Mothership\DAM\Http\Controllers\AssetPickerController;
 use Mothership\DAM\Http\Controllers\AutomationRuleController;
 use Mothership\DAM\Http\Controllers\CaptureConfigurationController;
@@ -125,6 +126,12 @@ Route::group([
     });
 
     // P6a: batch processing (the Library's Process dialog and the viewer's Export menu).
+    Route::controller(WatermarkDownloadController::class)->prefix('watermarks')->group(function () {
+        Route::get('', 'options')->name('admin.dam.watermarks.options');
+        Route::post('', 'store')->name('admin.dam.watermarks.store');
+        Route::get('{id}', 'show')->whereUuid('id')->name('admin.dam.watermarks.show');
+    });
+
     Route::controller(ProcessingBatchController::class)->prefix('batches')->group(function () {
         Route::get('recipes', 'recipes')->name('admin.dam.batches.recipes');
         Route::post('', 'store')->name('admin.dam.batches.store');
@@ -331,6 +338,8 @@ Route::group([
             ->name('admin.dam.assets.stack-instead')->where('asset', '[0-9]+');
         Route::put('/{asset}/availability', [AssetAvailabilityController::class, 'update'])
             ->name('admin.dam.assets.availability.update')->where('asset', '[0-9]+');
+        Route::post('/{asset}/approve', [AssetAvailabilityController::class, 'approve'])
+            ->name('admin.dam.assets.approve')->whereNumber('asset');
 
         // P4 D14: the Related section, a live ranking (never stored as relationships).
         Route::get('/{asset}/related', [RelatedAssetController::class, 'index'])
@@ -484,6 +493,8 @@ Route::group([
         Route::get('list', 'list')->name('admin.dam.collections.list');
         Route::get('principals', 'principals')->name('admin.dam.collections.principals');
         Route::post('', 'store')->name('admin.dam.collections.store');
+        Route::post('selection/preview', 'previewSelection')->name('admin.dam.collections.selection.preview');
+        Route::post('selection/link', 'shareSelection')->name('admin.dam.collections.selection.link');
         Route::get('{id}', 'show')->whereNumber('id')->name('admin.dam.collections.show');
         Route::get('{id}/data', 'data')->whereNumber('id')->name('admin.dam.collections.data');
         Route::patch('{id}', 'update')->whereNumber('id')->name('admin.dam.collections.update');

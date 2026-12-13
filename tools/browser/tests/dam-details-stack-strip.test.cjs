@@ -88,7 +88,7 @@ const showPayload = {
 };
 const files = [
     {id: 1, asset_id: 7, attachment_id: 11, label: 'Cover.png', role: 'primary', is_representative: true, mime_type: 'image/png', extension: 'png', url: '/f/1.svg', size: 1024},
-    {id: 2, asset_id: 7, attachment_id: 12, label: 'Second.png', role: 'alternate', is_representative: false, mime_type: 'image/png', extension: 'png', url: '/f/2.svg', size: 2048},
+    {id: 2, asset_id: 7, attachment_id: 12, label: 'Second.png', role: 'alternate', is_representative: false, mime_type: 'image/png', extension: 'png', url: '/f/2.svg', download_url: '/f/2?download=1', size: 2048},
     {id: 3, asset_id: 7, attachment_id: 13, label: 'Third.png', role: 'alternate', is_representative: false, mime_type: 'image/png', extension: 'png', url: '/f/3.svg', size: 4096},
 ];
 
@@ -300,6 +300,7 @@ browserTest('the inline Preview tab has the stack strip: a click shows that file
     assert.equal(await inlineTile(page, 'Second.png').locator('[data-dam-strip-viewing]').count(), 1);
     const shown = await page.evaluate(() => window.emitted.filter(([type]) => type === 'dam:stack-file-shown').map(([, payload]) => payload));
     assert.deepEqual(shown.map((payload) => [payload.assetId, payload.file?.name, payload.file?.mime]), [[7, 'Second.png', 'image/png']]);
+    assert.equal(shown[0].file.downloadUrl, '/f/2?download=1');
 
     // The card's header, its information popover and the information dialog all name the file on show, not the cover.
     const coverName = await page.evaluate(() => window.modal.previewData.file_name);

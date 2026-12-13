@@ -1,10 +1,14 @@
 <?php
 
 use Illuminate\Contracts\Bus\Dispatcher;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Mothership\DAM\Jobs\ProcessBatchItem;
+use Mothership\DAM\Jobs\RenderWatermarkDownload;
 use Mothership\DAM\Models\Asset;
 use Mothership\DAM\Models\AssetFile;
 use Mothership\DAM\Models\Directory;
@@ -13,9 +17,13 @@ use Mothership\DAM\Models\ProcessingBatch;
 use Mothership\DAM\Models\ProcessingBatchItem;
 use Mothership\DAM\Models\Rendition;
 use Mothership\DAM\Processing\BatchRunner;
+use Mothership\DAM\Processing\MediaInfo;
 use Mothership\DAM\Processing\MediaTools;
 use Mothership\DAM\Processing\RecipeFailed;
+use Mothership\DAM\Processing\WatermarkDownloads;
+use Mothership\DAM\Processing\WatermarkPreferences;
 use Mothership\DAM\Services\Access\AccessModel;
+use Mothership\DAM\Services\AttachmentLedger;
 use Mothership\DAM\Services\DirectoryPermissionService;
 use Mothership\User\Models\Admin;
 use Mothership\User\Models\Role;
@@ -45,7 +53,9 @@ function p6FixturePath(string $name): string
     // keyframe-exact and one from 1.3 s is not.
     $lavfi = ['-f', 'lavfi', '-i'];
     $args = match ($name) {
-        'clip.mp4'   => [...$lavfi, 'testsrc=size=160x120:rate=10', ...$lavfi, 'sine=frequency=440:sample_rate=22050', '-t', '4',
+        'portrait.mp4'   => ['-display_rotation:v:0', '90', '-i', p6FixturePath('clip.mp4'), '-c', 'copy'],
+        'anamorphic.mp4' => ['-i', p6FixturePath('clip.mp4'), '-vf', 'setsar=3/2', '-c:v', 'libx264', '-c:a', 'copy'],
+        'clip.mp4'       => [...$lavfi, 'testsrc=size=160x120:rate=10', ...$lavfi, 'sine=frequency=440:sample_rate=22050', '-t', '4',
             '-c:v', 'libx264', '-g', '10', '-keyint_min', '10', '-sc_threshold', '0', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '64k', '-shortest'],
         'silent.mp4' => [...$lavfi, 'testsrc=size=160x120:rate=10', '-t', '2', '-c:v', 'libx264', '-g', '10', '-pix_fmt', 'yuv420p'],
         'long.mp4'   => [...$lavfi, 'testsrc=size=96x64:rate=24', '-t', '34', '-c:v', 'libx264', '-pix_fmt', 'yuv420p'],
@@ -137,11 +147,139 @@ function p6Items(array $batch): array
 beforeEach(function () {
     Storage::fake(Directory::getAssetDisk());
     // Upload side effects (thumbnails, proxies) stay queued; batch items run inline on the sync connection.
-    Queue::fakeExcept([ProcessBatchItem::class]);
+    Queue::fakeExcept([ProcessBatchItem::class, RenderWatermarkDownload::class]);
     config(['dam.batch_logging' => false]);
     $this->admin = $this->loginAsAdmin();
     $this->directory = Directory::factory()->create();
     $this->store = route('admin.dam.batches.store');
+});
+
+it('reads watermark display geometry from a probe matrix or legacy rotation tag', function () {
+    foreach ([-90, 90, 270] as $rotation) {
+        foreach ([['side_data_list' => [['rotation' => $rotation]]], ['tags' => ['rotate' => (string) $rotation]]] as $fields) {
+            $info = MediaInfo::fromProbe(['streams' => [['codec_type' => 'video', 'sample_aspect_ratio' => '4:3'] + $fields]]);
+            expect($info->quarterTurn)->toBeTrue()->and($info->pixelAspect)->toEqualWithDelta(4 / 3, 0.0001);
+        }
+    }
+    $info = MediaInfo::fromProbe(['streams' => [['codec_type' => 'video', 'sample_aspect_ratio' => '0:1']]]);
+    expect($info->quarterTurn)->toBeFalse()->and($info->pixelAspect)->toBe(1.0);
+});
+
+it('keeps watermark status available through a long queue wait and the separate render window', function () {
+    $id = (string) Str::uuid();
+    $params = ['admin_id' => $this->admin->id, 'file_id' => 1];
+    $url = route('admin.dam.watermarks.show', $id);
+    WatermarkDownloads::record(id: $id, params: $params, state: 'queued');
+    $this->travel(70)->minutes();
+    $this->getJson($url)->assertOk()->assertJsonPath('state', 'queued');
+    WatermarkDownloads::record(id: $id, params: $params, state: 'running');
+    $this->travel(30)->minutes();
+    $this->getJson($url)->assertOk()->assertJsonPath('state', 'running');
+});
+
+it('renders only the pinned video as a temporary full-length watermarked download', function (string $fixture, bool $stacked, array $metadata, string $ratio, int $width, int $height) {
+    $asset = p6Asset($stacked ? 'silent.mp4' : $fixture);
+    $source = $stacked
+        ? app(AttachmentLedger::class)->attach($asset, UploadedFile::fake()->createWithContent('member.mp4', file_get_contents(p6FixturePath('clip.mp4'))), 'alternate', 'member.mp4')
+        : p6Original($asset);
+    $source->fileObject->update(['technical' => ['width' => 160, 'height' => 120] + $metadata]);
+    $overlay = p6Asset('logo.png');
+    $before = p6Fingerprint($asset);
+    $count = AssetFile::count();
+    $request = [
+        'action'           => 'download', 'asset_id' => $asset->id, 'file_id' => $source->id,
+        'overlay_asset_id' => $overlay->id, 'overlay_file_id' => p6Original($overlay)->id,
+        'ratio'            => $ratio, 'scale' => 0.2, 'opacity' => 1, 'x' => 1, 'y' => 1,
+    ];
+    $url = $this->postJson(route('admin.dam.watermarks.store'), $request)->assertStatus(202)->json('url');
+    $this->getJson($url)->assertOk()->assertJsonPath('state', 'ready');
+    $response = $this->get($url.'?download=1')->assertOk()->assertDownload();
+    $path = $response->baseResponse->getFile()->getPathname();
+    $probe = p6Probe($path);
+    expect(p6Stream($probe, 'video'))->toMatchArray(['width' => $width, 'height' => $height, 'sample_aspect_ratio' => '1:1'])
+        ->and(MediaInfo::fromProbe($probe)->quarterTurn)->toBeFalse();
+    expect(p6Stream($probe, 'audio'))->not->toBeNull()
+        ->and((float) $probe['format']['duration'])->toEqualWithDelta(4, 0.1)
+        ->and(AssetFile::count())->toBe($count)
+        ->and(p6Fingerprint($asset))->toBe($before)
+        ->and(hash_file('sha256', p6OutputPath($source)))->toBe($source->fileObject->sha256);
+    // The overlay covers 20% of the displayed width, flush to the lower-right corner.
+    $pixel = (new Process(['ffmpeg', '-v', 'error', '-i', $path, '-vf', 'crop=2:2:'.($width - 8).':'.($height - 8), '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']))->mustRun()->getOutput();
+    expect(ord($pixel[0]))->toBeGreaterThan(220)->and(ord($pixel[1]))->toBeLessThan(30)->and(ord($pixel[2]))->toBeLessThan(30);
+    p6Original($overlay)->forceFill(['is_current' => false])->save();
+    $this->getJson($url.'?download=1')->assertUnprocessable();
+    $this->travel(61)->minutes();
+    $this->getJson($url.'?download=1')->assertNotFound();
+    WatermarkDownloads::expire();
+    expect(is_file($path))->toBeFalse();
+})->with([
+    'main'           => ['clip.mp4', false, [], '4:3', 160, 120],
+    'member'         => ['clip.mp4', true, [], '4:3', 160, 120],
+    'display matrix' => ['portrait.mp4', false, ['Rotation' => 90], '3:4', 120, 160],
+    'anamorphic'     => ['anamorphic.mp4', false, ['PixelAspectRatio' => '3:2'], '2:1', 240, 120],
+]);
+
+it('bounds watermark history, protects saved layouts and prunes superseded revisions', function () {
+    $preferences = app(WatermarkPreferences::class);
+    $pinned = p6Original(p6Asset('logo.png'));
+    $save = function (AssetFile $file, string $action, int $position) use ($preferences) {
+        $preferences->update(adminId: $this->admin->id, overlay: $file, action: $action, layout: [
+            'ratio' => '4:3', 'overlay_asset_id' => $file->dam_asset_id, 'overlay_file_id' => $file->id,
+            'x'     => $position / 100, 'y' => 0.5, 'scale' => 0.2, 'opacity' => 1,
+        ]);
+    };
+    foreach (range(1, WatermarkPreferences::LAYOUTS_PER_RATIO) as $index) {
+        $save($pinned, 'layout', $index);
+    }
+    expect(fn () => $save($pinned, 'layout', 99))->toThrow(ValidationException::class);
+    foreach (range(1, WatermarkPreferences::RECENT_IMAGES + 1) as $index) {
+        $save(p6Original(p6Asset('logo.png')), 'download', 0);
+    }
+    $options = $preferences->options(admin: $this->admin, ratio: '4:3', picked: null);
+    expect($options['images'])->toHaveCount(WatermarkPreferences::RECENT_IMAGES + 1)
+        ->and($options['layouts'])->toHaveCount(WatermarkPreferences::LAYOUTS_PER_RATIO)
+        ->and(array_column($options['layouts'], 'x'))->not->toContain(0.99);
+    $pinned->forceFill(['is_current' => false])->save();
+    $save(p6Original(p6Asset('logo.png')), 'download', 0);
+    $prefs = json_decode(DB::table('dam_library_preferences')->where('admin_id', $this->admin->id)->value('watermarks'), true);
+    expect($prefs['layouts'])->toBeEmpty()->and($prefs['images'])->toHaveCount(WatermarkPreferences::RECENT_IMAGES);
+});
+
+it('isolates watermark downloads and layouts by account and rejects inaccessible images', function () {
+    $asset = p6Asset('clip.mp4');
+    $source = p6Original($asset);
+    $source->fileObject->update(['technical' => ['width' => 1920, 'height' => 1080]]);
+    $overlay = p6Asset('logo.png');
+    $other = p6Member($this->directory);
+    $hidden = p6Asset('logo.png', Directory::factory()->create());
+    $input = ['asset_id' => $asset->id, 'file_id' => $source->id];
+    $options = route('admin.dam.watermarks.options', $input);
+    $store = route('admin.dam.watermarks.store');
+    $request = $input + [
+        'overlay_asset_id' => $overlay->id, 'overlay_file_id' => p6Original($overlay)->id,
+        'ratio'            => '16:9', 'scale' => 0.3, 'opacity' => 0.8, 'x' => 0.5, 'y' => 0.5,
+    ];
+    $this->postJson($store, ['action' => 'layout'] + $request)->assertOk();
+    $source->fileObject->update(['technical' => ['width' => 3840, 'height' => 2160]]);
+    $this->getJson($options)->assertOk()->assertJsonCount(1, 'images')->assertJsonCount(1, 'layouts');
+    $this->postJson($store, ['action' => 'layout'] + $request)->assertOk()->assertJsonCount(1, 'layouts');
+    $this->postJson($store, ['action' => 'layout', 'x' => 0.25] + $request)->assertOk()->assertJsonCount(2, 'layouts');
+    $this->postJson($store, ['action' => 'remove-layout', 'x' => 0.25] + $request)->assertOk()->assertJsonCount(1, 'layouts')->assertJsonPath('layouts.0.x', 0.5);
+    foreach ([['width' => 1080, 'height' => 1080], ['width' => 1920, 'height' => 1080, 'Rotation' => 90], []] as $facts) {
+        $source->fileObject->update(['technical' => $facts]);
+        $this->getJson($options)->assertOk()->assertJsonCount(1, 'images')->assertJsonCount(0, 'layouts');
+        $this->postJson($store, ['action' => 'layout'] + $request)->assertUnprocessable();
+    }
+    $this->actingAs($other, 'admin');
+    $this->getJson($options)->assertOk()->assertJsonCount(0, 'images')->assertJsonCount(0, 'layouts');
+    $this->getJson($options.'&picked='.$hidden->id)->assertUnprocessable();
+    $id = (string) Str::uuid();
+    WatermarkDownloads::record(id: $id, params: ['admin_id' => $this->admin->id] + $request, state: 'ready');
+    $this->getJson(route('admin.dam.watermarks.show', $id))->assertNotFound();
+    $this->postJson($store, ['action' => 'download', 'overlay_file_id' => 999999999] + $request)->assertUnprocessable();
+    $this->actingAs($this->admin, 'admin');
+    $source->fileObject->update(['technical' => ['width' => 1920, 'height' => 1080]]);
+    $this->postJson($store, ['action' => 'remove-image'] + $request)->assertOk()->assertJsonCount(0, 'images')->assertJsonCount(0, 'layouts');
 });
 
 it('runs each recipe on a tiny fixture: a valid output, lineage to the source revision, the original unchanged', function (string $fixture, string $recipe, array $params, Closure $check) {

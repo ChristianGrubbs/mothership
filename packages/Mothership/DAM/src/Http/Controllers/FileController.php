@@ -32,6 +32,7 @@ use Mothership\DAM\Services\Access\AssetAccessDecision;
 use Mothership\DAM\Services\ContentStore;
 use Mothership\DAM\Services\CustomThumbnailService;
 use Mothership\DAM\Services\DngPreviewService;
+use Mothership\DAM\Services\FigCraftPreview;
 use Mothership\DAM\Services\HeifPreviewService;
 use Mothership\DAM\Services\LargeRasterPreviewService;
 use Mothership\DAM\Services\ModelThumbnailService;
@@ -170,8 +171,11 @@ class FileController
 
         // The uploader can sniff TIFF bytes even when the supplied name ends in GIF or AVIF.
         // Those suffixes would otherwise make the derivative path and response claim that format.
-        if ($mime === 'image/tiff' && in_array($extension, ['gif', 'avif'], true)) {
-            return 'tif';
+        if (in_array($extension, ['gif', 'avif'], true)) {
+            $kind = StackFileThumbnail::kind($mime, $asset?->file_name);
+            if (in_array($kind, [StackFileThumbnail::KIND_TIFF, StackFileThumbnail::KIND_HEIF], true)) {
+                return 'webp';
+            }
         }
 
         if ($extension !== '') {
@@ -187,6 +191,10 @@ class FileController
     private function imageKind(?Asset $asset, FileObject $object): ?string
     {
         $mime = $this->contentMime($asset, $object);
+
+        if (in_array(StackFileThumbnail::kind($object->mime_type, $asset?->file_name), [StackFileThumbnail::KIND_HEIF, StackFileThumbnail::KIND_TIFF], true)) {
+            return 'raster';
+        }
 
         if ($this->sourceExtension($asset, $object) === 'jfif') {
             $mime = 'image/jpeg';
@@ -431,6 +439,10 @@ class FileController
                 }
             }
 
+            if ($source['kind'] === PreviewKinds::FIGCRAFT) {
+                return app(FigCraftPreview::class)->response($object);
+            }
+
             if ($source['kind'] === StackFileThumbnail::KIND_DNG) {
                 $path = app(DngPreviewService::class)->ensureForObject($object);
 
@@ -464,14 +476,17 @@ class FileController
     /** The screen-sized copy of one stacked still (1920 px) or DNG the preview shows, or null when it has none. */
     private function stackFilePreview(AssetFile $attachment, Asset $asset)
     {
-        if (! StackFileThumbnail::previewable($attachment, $asset)) {
+        $object = $attachment->fileObject;
+        if (! $object instanceof FileObject || ! StackFileThumbnail::previewable($attachment, $asset)) {
             return null;
         }
 
-        $object = $attachment->fileObject;
-
         try {
-            if (StackFileThumbnail::kindOf($attachment, $asset) === StackFileThumbnail::KIND_DNG) {
+            $kind = StackFileThumbnail::kindOf($attachment, $asset);
+            if ($kind === PreviewKinds::FIGCRAFT) {
+                return app(FigCraftPreview::class)->response($object);
+            }
+            if ($kind === StackFileThumbnail::KIND_DNG) {
                 $path = app(DngPreviewService::class)->ensureForObject($object, thumbnail: false);
 
                 return $path === null ? null : $this->getFileResponse($path, mimeType: 'image/jpeg');
@@ -682,6 +697,10 @@ class FileController
             if ($storage->exists($poster)) {
                 return $this->getFileResponse(path: $poster, disk: $disk, mimeType: 'image/jpeg', version: $this->requestedVersion($this->derivativeSha($poster)));
             }
+        }
+
+        if (StackFileThumbnail::kind($object->mime_type, $asset?->file_name) === PreviewKinds::FIGCRAFT) {
+            return app(FigCraftPreview::class)->response($object) ?? $this->getDefaultThumbnailImage($path);
         }
 
         $kind = $object ? $this->imageKind($asset, $object) : null;
@@ -1026,6 +1045,10 @@ class FileController
             $preview = app(DngPreviewService::class)->ensure($asset, budgetSeconds: 10);
 
             return ($preview ? $this->getFileResponse($preview, mimeType: 'image/jpeg') : $this->getDefaultPreviewImage($path))->setCache(['private' => true, 'max_age' => 0, 'must_revalidate' => true]);
+        }
+
+        if (StackFileThumbnail::kind($object->mime_type, $asset?->file_name) === PreviewKinds::FIGCRAFT) {
+            return app(FigCraftPreview::class)->response($object) ?? abort(404);
         }
 
         $customSize = intval(request()->get('size'));

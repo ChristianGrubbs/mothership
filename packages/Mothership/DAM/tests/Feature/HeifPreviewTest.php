@@ -233,7 +233,7 @@ it('keeps a HEIC-typed non-HEIF file off the libvips path', function () {
     Process::assertNothingRan();
 });
 
-it('shows a selected non-cover HEIC member its own thumbnail and screen-sized preview, with the original still downloadable', function () {
+it('shows a selected non-cover HEIC member its own thumbnail and screen-sized preview, with the original still downloadable', function (string $mime) {
     $cover = Asset::withoutEvents(fn () => Asset::factory()->create(['file_name' => 'cover.png', 'path' => 'assets/Heif/cover.png']));
     $folder = Directory::create(['name' => 'Heif '.uniqid()]);
     $cover->directories()->attach($folder->id);
@@ -243,7 +243,7 @@ it('shows a selected non-cover HEIC member its own thumbnail and screen-sized pr
         'file' => UploadedFile::fake()->createWithContent('IMG_2345.HEIC', $this->heic), 'role' => 'sidecar', 'label' => 'IMG_2345.HEIC',
     ])->assertCreated()->json();
     $object = FileObject::query()->whereKey(AssetFile::query()->whereKey($member['id'])->value('file_object_id'))->first();
-    $object->update(['mime_type' => 'image/heic']);
+    $object->update(['mime_type' => $mime]);
 
     $payload = collect($this->getJson(route('admin.dam.assets.files.index', $cover->id))->assertOk()->json('files'))->keyBy('id')[$member['id']];
     $thumbUrl = route('admin.dam.file.asset-file', ['asset' => $cover->id, 'assetFile' => $member['id'], 'thumb' => 1]);
@@ -269,6 +269,34 @@ it('shows a selected non-cover HEIC member its own thumbnail and screen-sized pr
     $bytes = $download->baseResponse instanceof BinaryFileResponse ? file_get_contents($download->baseResponse->getFile()->getPathname()) : $download->streamedContent();
     expect($bytes)->toBe($this->heic)
         ->and(heifPendingFiles())->toBe([]);
+})->with(['image/heic', 'application/octet-stream']);
+
+it('recognizes a rotated HEIF with weak metadata on the grid and in Details', function () {
+    [$asset, $object] = heifTypedAsset('assets/Root/weak.HEIF', $this->rotated, 'binary/octet-stream');
+    expect($asset->fresh()->playbackSource())->toMatchArray(['kind' => 'image', 'mime' => 'image/webp']);
+    foreach (['thumbnail' => [225, 300], 'preview' => [480, 640]] as $action => $dimensions) {
+        request()->merge(['path' => $asset->path, 'size' => 1920]);
+        $response = (new FileController)->{$action}();
+        expect($response->headers->get('Content-Type'))->toBe('image/webp')
+            ->and(array_slice(getimagesize($response->getFile()->getPathname()), 0, 2))->toBe($dimensions);
+    }
+    expect($object->sha256)->toBe(hash('sha256', $this->rotated));
+});
+
+it('never caches a TIFF when the decoder reports a failed tile despite returning success', function () {
+    $disk = Directory::getAssetDisk();
+    $scratch = Storage::disk($disk)->path('fail.tif');
+    Process::run(['vips', 'black', $scratch, '96', '48', '--bands', '3'])->throw();
+    [$asset, $object] = heifTypedAsset('assets/Root/fail.tif', file_get_contents($scratch), 'image/tiff');
+    Process::fake(function ($process) {
+        imagewebp(imagecreatetruecolor(8, 8), preg_replace('/\[.*\]$/', '', $process->command[3]));
+
+        return Process::result(output: '', errorOutput: 'VIPS-WARNING **: error in tile 0 x 0');
+    });
+    request()->merge(['path' => $asset->path]);
+    request()->headers->set('Accept', 'image/*');
+    (new FileController)->thumbnail();
+    Storage::disk($disk)->assertMissing(DerivativeImages::thumbnail($object->sha256, 'tif'));
 });
 
 it('gives a public share link the same WebP thumbnail of a HEIC', function () {
@@ -503,7 +531,36 @@ it('leaves an unreadable HEIC original and other raster types on their existing 
     expect($asset->fresh()->playbackSource())->toBeNull();
 });
 
-it('never gives a HEIC the direct S3 shortcut, because the browser needs the derived WebP', function (string $mime, string $extension) {
+it('uses the typed remote original to serve the same orientation and alpha at Details and fullscreen sizes', function (string $extension, string $mime) {
+    config(['filesystems.default' => 's3']);
+    $storage = Storage::fake('s3');
+    $bytes = $this->rotated;
+    if ($extension === 'tif') {
+        $file = $storage->path('transparent.tif');
+        Process::run(['vips', 'black', $file, '128', '72', '--bands', '4'])->throw();
+        $bytes = file_get_contents($file);
+    }
+    [$asset, $object] = heifTypedAsset('assets/Root/typed.'.$extension, $bytes, $mime);
+    $asset->directories()->attach(Directory::create(['name' => 'Typed '.uniqid()])->id);
+    $share = Share::factory()->forAsset($asset->id)->create(['allow_download' => false]);
+    $source = $this->getJson(route('admin.dam.assets.show', $asset->id))->assertOk()->json();
+    expect($object->disk)->toBe('s3')->and($source['playbackSource']['kind'])->toBe('image');
+    foreach ([$source['previewPath'], $source['playbackSource']['url'], route('dam.share.preview', $share->urlToken())] as $url) {
+        $response = $this->get($url)->assertRedirect();
+        $location = parse_url($response->headers->get('Location'), PHP_URL_PATH);
+        $path = substr($location, strpos($location, 'derivatives/'));
+        expect($path)->toStartWith(DerivativeImages::directory($object->sha256).'/')->toEndWith('.webp');
+        $image = imagecreatefromstring($storage->get($path));
+        expect([imagesx($image), imagesy($image)])->toBe($extension === 'tif' ? [128, 72] : [480, 640]);
+        if ($extension === 'tif') {
+            expect(imagecolorat($image, 5, 5) >> 24)->toBe(127);
+        }
+    }
+    $this->get(route('dam.share.download', $share->urlToken()))->assertForbidden();
+    expect($storage->get($object->path))->toBe($bytes);
+})->with([['heic', 'image/heic'], ['tif', 'image/tiff']]);
+
+it('never gives a HEIC or TIFF the direct S3 shortcut, because the browser needs the derived WebP', function (string $mime, string $extension) {
     config(['filesystems.default' => 's3']);
     Storage::shouldReceive('disk')->never();
 
@@ -522,6 +579,7 @@ it('never gives a HEIC the direct S3 shortcut, because the browser needs the der
 })->with([
     'heic' => ['image/heic', 'heic'],
     'heif' => ['image/heif', 'heif'],
+    'tiff' => ['image/tiff', 'tiff'],
 ]);
 
 it('shows a shared HEIC in the zoomable image viewer fed by the WebP preview link', function () {

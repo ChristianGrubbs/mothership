@@ -63,6 +63,7 @@ use Mothership\DAM\Console\Commands\PhashBackfill;
 use Mothership\DAM\Console\Commands\PosthogExport;
 use Mothership\DAM\Console\Commands\PruneAudits;
 use Mothership\DAM\Console\Commands\PruneSecurityEvents;
+use Mothership\DAM\Console\Commands\PruneSelectionLinks;
 use Mothership\DAM\Console\Commands\PruneUploadRequests;
 use Mothership\DAM\Console\Commands\PurgeTrash;
 use Mothership\DAM\Console\Commands\ReapFileDeletions;
@@ -517,6 +518,7 @@ class DAMServiceProvider extends ServiceProvider
                 ReclaimStorage::class,
                 // P1a retention: security events on the daily schedule (Q1); audits operator-run only.
                 PruneSecurityEvents::class,
+                PruneSelectionLinks::class,
                 PruneUploadRequests::class,
                 PruneAudits::class,
                 // P1b analytics: rollup hourly and prune daily (bootstrap/app.php); forget operator-run.

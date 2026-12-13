@@ -86,6 +86,7 @@
             :tab-id="tabId"
             :clipboard="clipboard"
             :selection="selection"
+            :assets="assets"
             @close="closeCtx"
             @navigate="$emit('navigate', $event)"
             @bookmark="$emit('bookmark', $event)"
