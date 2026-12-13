@@ -22,7 +22,8 @@ it('creates the AI tables and cascades them with the asset', function () {
 });
 
 it('exposes the approved vocabulary', function () {
-    expect(config('ai-vocabulary.terms'))->toHaveCount(47)
+    expect(config('ai-vocabulary.terms'))->toHaveCount(60)
+        ->and(config('ai-vocabulary.terms.motion-graphics'))->toBe('Motion graphics')
         ->and(config('ai-vocabulary.terms.campus-event'))->toBe('Campus event')
         ->and(config('ai-index.search_enabled'))->toBeFalse();
 });

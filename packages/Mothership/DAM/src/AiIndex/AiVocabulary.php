@@ -84,7 +84,11 @@ class AiVocabulary
 
         if ($rows === []) {
             foreach ((array) config('ai-vocabulary.terms') as $term => $label) {
-                $rows[(string) $term] = ['id' => null, 'term' => (string) $term, 'label' => (string) $label, 'enabled' => true, 'synonyms' => [], 'maps_to_tag_id' => null];
+                $rows[(string) $term] = [
+                    'id'       => null, 'term' => (string) $term, 'label' => (string) $label,
+                    'enabled'  => ! in_array($term, config('ai-vocabulary.inactive', []), true),
+                    'synonyms' => config("ai-vocabulary.synonyms.$term", []), 'maps_to_tag_id' => null,
+                ];
             }
         }
 
@@ -112,9 +116,17 @@ class AiVocabulary
      *
      * @return array<string, string>
      */
-    public function enabledLabels(): array
+    public function enabledLabels(?int $assetId = null): array
     {
-        return array_map(fn (array $row) => $row['label'], $this->enabled());
+        $enabled = $this->enabled();
+
+        // A removed mapped tag may have a different spelling from the visible term label.
+        if ($assetId !== null && array_filter(array_column($enabled, 'maps_to_tag_id'))) {
+            $removed = array_flip(DB::table('dam_asset_tag_tombstones')->where('asset_id', $assetId)->pluck('tag_id')->all());
+            $enabled = array_filter($enabled, fn (array $row) => ! isset($removed[$row['maps_to_tag_id']]));
+        }
+
+        return array_map(fn (array $row) => $row['label'], $enabled);
     }
 
     /** @return array{id: ?int, term: string, label: string, enabled: bool, synonyms: list<string>, maps_to_tag_id: ?int}|null */
