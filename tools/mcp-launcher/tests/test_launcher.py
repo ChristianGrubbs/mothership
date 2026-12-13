@@ -252,10 +252,25 @@ class CallTest(LauncherCase):
 
     def test_retries_a_busy_gateway_twice_then_answers(self):
         self.site.script("search", (502, b"<html>Bad gateway</html>", {"Retry-After": "0"}), (429, {"message": "Too Many Attempts."}, {"Retry-After": "0"}))
-        result = self.session().call("library_search", {"query": "logo"})
+        result = self.session(MOTHERSHIP_MCP_LAUNCHER_LOG="1").call("library_search", {"query": "logo"})
 
         self.assertNotIn("isError", result)
         self.assertEqual(3, len(self.site.tool_calls("search")))
+        self.assertEqual("Renders", result["structuredContent"]["folders"][0]["name"])
+        calls = [e["ctx"] for e in self.logged() if e["event"] in ("http.response", "tool.call")]
+        self.assertEqual(1, len({entry["operation"] for entry in calls}))
+        self.assertEqual([502, 429, 200], [entry["status"] for entry in calls[:-1]])
+        self.assertEqual(("ok", False), (calls[-1]["outcome"], calls[-1]["cancelled"]))
+
+    def test_cancelled_response_is_not_counted_as_a_client_success(self):
+        session = self.session(MOTHERSHIP_MCP_LAUNCHER_LOG="1")
+        call = session.start("tools/call", {"name": "library_search", "arguments": {"query": "sleep:0.5"}})
+        self.assertTrue(self.wait_until(lambda: self.site.tool_calls("search")))
+        cancel = {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": call}}
+        session.process.stdin.write(json.dumps(cancel).encode("utf-8") + b"\n")
+        session.process.stdin.flush()
+        self.assertTrue(self.wait_until(lambda: any(e["event"] == "tool.call" and e["ctx"]["cancelled"] for e in self.logged())))
+        self.assertTrue(session.replies.empty())
 
     def test_gives_up_after_three_tries_with_the_cause(self):
         self.site.script("search", *[(504, b"<html>Gateway timeout</html>", {"Retry-After": "0"})] * 3)
@@ -570,6 +585,25 @@ class FetchTest(LauncherCase):
         result = self.session().call("library_fetch", {"asset_id": 7, "dest_dir": self.destination()})
 
         self.assert_refused(result, "did not match")
+        self.assertEqual([], os.listdir(self.destination()))
+        self.assertEqual(1, len(self.site.tool_calls("fetch")))
+
+    def test_a_truncated_stream_retries_and_keeps_only_the_verified_file(self):
+        self.site.cut_answers["fetch"] = 1
+        result = self.session().call("library_fetch", {"asset_id": 7, "dest_dir": self.destination()})
+        self.assertNotIn("isError", result)
+        self.assertEqual(2, len(self.site.tool_calls("fetch")))
+        self.assertEqual(["render.png"], os.listdir(self.destination()))
+        with open(result["structuredContent"]["path"], "rb") as handle:
+            self.assertEqual(sha256(self.site.fetch_bytes), sha256(handle.read()))
+
+    def test_a_changed_revision_during_retry_never_returns_replacement_bytes(self):
+        self.site.cut_answers["fetch"] = 1
+        session = self.session(MOTHERSHIP_MCP_LAUNCHER_LOG="1")
+        call = session.start("tools/call", {"name": "library_fetch", "arguments": {"asset_id": 7, "dest_dir": self.destination()}})
+        self.assertTrue(self.wait_until(lambda: any(e["event"] == "transfer.out" for e in self.logged())))
+        self.site.fetch_bytes = b"different"
+        self.assert_refused(session.wait(call)["result"], "changed")
         self.assertEqual([], os.listdir(self.destination()))
 
     def test_checks_dest_dir_after_the_servers_own_checks(self):

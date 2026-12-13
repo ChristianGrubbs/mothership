@@ -283,6 +283,10 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(sent)))
         self.send_header("X-Library-Result", header)
         self.end_headers()
+        if fake.cut_answers.get("fetch", 0):
+            fake.cut_answers["fetch"] -= 1
+            sent = sent[:len(sent) // 2]
+            self.close_connection = True
         try:
             self.wfile.write(bytes(sent))
         except OSError:
