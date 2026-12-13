@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 use LogicException;
 use Mothership\DAM\Services\ExplorerSearchPredicate;
+use Mothership\DAM\Support\RequestId;
 use Mothership\DAM\Support\SearchTerms;
 use Mothership\User\Models\Admin;
 use Throwable;
@@ -34,9 +35,12 @@ class SmartSearch
             return [];
         }
 
+        $started = hrtime(true);
         $members = $this->stackMembers($candidates);
         [$lexicalIds, $wordHits] = $this->lexical(candidates: $candidates, query: $query, members: $members);
+        $lexicalEnd = hrtime(true);
         $semantic = $this->semantic(candidates: $candidates, query: $query, members: $members);
+        $semanticEnd = hrtime(true);
         $fused = Rrf::fuse([$lexicalIds, array_keys($semantic)], k: (int) config('ai-index.rrf_k'));
         // Exact names are a navigation intent. Resolve only within the already authorised cards and their slots.
         $exact = $this->exactNames(candidates: $candidates, query: $query, members: $members);
@@ -51,6 +55,13 @@ class SmartSearch
                 'snippet' => isset($best['page']) ? $this->snippet((string) $best['text']) : null,
             ]];
         }
+
+        $this->log(event: 'search.rank', ctx: [
+            'lexical_ms'  => (int) (($lexicalEnd - $started) / 1e6),
+            'semantic_ms' => (int) (($semanticEnd - $lexicalEnd) / 1e6),
+            'order_ms'    => (int) ((hrtime(true) - $semanticEnd) / 1e6),
+            'matches'     => count($results),
+        ]);
 
         return $results;
     }
@@ -112,7 +123,7 @@ class SmartSearch
         // SQLite LOWER is ASCII-only; use the same Unicode comparison regardless of database locale.
         $normalized = mb_strtolower($query, 'UTF-8');
         $exact = [];
-        $cards = (clone $candidates)->reorder()->select(['dam_assets.id', 'dam_assets.file_name'])->orderBy('dam_assets.id')->lazy(500);
+        $cards = (clone $candidates)->reorder()->toBase()->select(['dam_assets.id', 'dam_assets.file_name'])->orderBy('dam_assets.id')->cursor();
 
         foreach ($cards as $card) {
             if (mb_strtolower((string) $card->file_name, 'UTF-8') === $normalized) {
@@ -121,7 +132,7 @@ class SmartSearch
         }
 
         if ($members !== []) {
-            $slots = $this->memberRows(candidates: $candidates)->orderBy('id')->select(['id', 'file_name', 'merged_into_id'])->lazy(500);
+            $slots = $this->memberRows(candidates: $candidates)->orderBy('id')->select(['id', 'file_name', 'merged_into_id'])->cursor();
 
             foreach ($slots as $slot) {
                 if (mb_strtolower((string) $slot->file_name, 'UTF-8') === $normalized) {
@@ -212,12 +223,17 @@ class SmartSearch
             return [];
         }
 
+        $started = hrtime(true);
         try {
             [$queryVector, $fromCache] = $this->queryVector(query: $query);
         } catch (AiBridgeUnavailable) {
+            $this->log(event: 'search.bridge_unavailable', ctx: ['embed_ms' => (int) ((hrtime(true) - $started) / 1e6)]);
+
             return [];
         }
 
+        $embedded = hrtime(true);
+        $cached = $fromCache;
         $minimum = (float) config('ai-index.min_cosine');
         $best = [];
         $unavailable = false;
@@ -252,9 +268,15 @@ class SmartSearch
             $id = $members[(int) $row->asset_id] ?? (int) $row->asset_id;
 
             if ($score >= $minimum && $score > ($best[$id]['score'] ?? -1.0)) {
-                $best[$id] = ['score' => $score, 'page' => $row->kind === 'pdf_page' ? (int) $row->page : null, 'text' => $row->text];
+                $best[$id] = ['score' => $score, 'page' => $row->kind === 'pdf_page' ? (int) $row->page : null, 'text' => $row->snippet_text];
             }
         });
+
+        $this->log(event: 'search.semantic', ctx: [
+            'embed_ms' => (int) (($embedded - $started) / 1e6),
+            'scan_ms'  => (int) ((hrtime(true) - $embedded) / 1e6),
+            'cached'   => $cached, 'unavailable' => $unavailable,
+        ]);
 
         if ($unavailable) {
             return [];
@@ -342,13 +364,26 @@ class SmartSearch
     /** @param  array<int, int>  $members  member id => holder id (stackMembers) */
     private function vectorsFor(Builder $candidates, ?string $kind, array $members = [])
     {
+        // Seek on the primary key. Offset pagination repeatedly sorted and discarded earlier
+        // vectors, including every page's text. Preserve id order for ties and bound PDO memory.
         return DB::table('dam_ai_vectors')
             ->where(fn ($ids) => $ids->whereIn('asset_id', (clone $candidates)->toBase()->select('dam_assets.id'))
                 ->when($members !== [], fn ($ids) => $ids->orWhereIn('asset_id', $this->memberRows(candidates: $candidates)->select('id'))))
             ->when($kind !== null, fn ($q) => $q->where('kind', $kind))
-            ->orderBy('id')
-            ->select(['asset_id', 'kind', 'page', 'vector', 'text'])
-            ->lazy(500);
+            ->select(['id', 'asset_id', 'kind', 'page', 'vector'])
+            ->selectRaw("CASE WHEN kind = 'pdf_page' THEN text END AS snippet_text")
+            ->lazyById(1000);
+    }
+
+    private function log(string $event, array $ctx): void
+    {
+        if (! config('ai-index.search_log')) {
+            return;
+        }
+
+        $record = ['ts' => now()->toIso8601String(), 'run_id' => RequestId::current(), 'level' => 'debug',
+            'event'     => $event, 'loc' => self::class, 'ctx' => $ctx];
+        @file_put_contents(storage_path('logs/ai-search.jsonl'), json_encode($record).PHP_EOL, FILE_APPEND | LOCK_EX);
     }
 
     private function snippet(string $text): string
