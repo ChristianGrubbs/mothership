@@ -210,6 +210,9 @@ return [
         ]],
         'client.error.raised' => ['v' => 1, 'emitter' => 'client', 'scopes' => ['admin', 'share'], 'subject' => null, 'props' => [
             'kind'        => ['error', 'rejection'], 'route' => 'short',
+            'navigation'  => ['document', 'spa', 'restore'],
+            'phase'       => ['startup', 'later', 'navigation'],
+            'category'    => ['resize-loop', 'opaque-script'],
             'bundle'      => 'bundle', 'line' => 'int', 'column' => 'int',
             'source_kind' => ['bundle', 'document'],
             'error_type'  => ['Error', 'TypeError', 'RangeError', 'ReferenceError', 'SyntaxError', 'URIError', 'EvalError', 'AggregateError',

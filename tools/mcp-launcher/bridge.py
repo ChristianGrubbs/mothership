@@ -158,6 +158,12 @@ class Unreachable(LauncherFailure):
     """The site did not answer: no connection, a timeout, or a connection dropped mid-answer."""
 
 
+class InterruptedDownload(Unreachable):
+    def __init__(self, sha256: str) -> None:
+        super().__init__(NOT_ANSWERING % "the download was cut short")
+        self.sha256 = sha256
+
+
 class Http:
     """Requests on the configured site only, without following redirects."""
 
@@ -458,6 +464,7 @@ class LocalFiles:
                 break
             if _identical(path=candidate, size=size, sha256=sha256):
                 # Reused without reading the body.
+                self.log.event("info", "transfer.out", "LocalFiles.bring_out", {"outcome": "reused", "size": size})
                 return candidate, True
         part = self._stream_out(response=response, size=size, sha256=sha256, directory=directory)
         return self._claim_name(part=part, name_parts=(base, extension), size=size, sha256=sha256, directory=directory)
@@ -488,6 +495,9 @@ class LocalFiles:
             raise LauncherFailure("Writing the copy failed part way (is the disk full?). Nothing was written.") from None
         if written != size or digest.hexdigest() != sha256:
             _remove(path=part)
+            if written < size:
+                self.log.event("warn", "transfer.out", "LocalFiles._stream_out", {"outcome": "truncated", "size": size, "received": written})
+                raise InterruptedDownload(sha256=sha256)
             self.log.event("error", "transfer.out", "LocalFiles._stream_out", {"outcome": "sha256_mismatch", "size": size, "received": written})
             raise LauncherFailure("The copy out of The Mothership did not match its recorded sha256, so nothing was written. Try again.")
         self.log.event(
@@ -588,14 +598,7 @@ class Library:
         def build(token: str) -> urllib.request.Request:
             return self._request(tool=tool, token=token, data=body, content_type="application/json")
 
-        status, headers, response, payload = self._exchange(tool=tool, build=build)
-        if copies_out and status == 200:
-            if response is None:
-                raise LauncherFailure("The Mothership answered without a file. Try again.")
-            try:
-                return self._copy_out(response=response, headers=headers, requested=arguments.get("dest_dir"))
-            finally:
-                response.close()
+        status, _, response, payload = self._exchange(tool=tool, build=build, download=arguments if copies_out else None)
         if response is not None:
             response.close()
             raise LauncherFailure("The Mothership answered in a shape the launcher does not know (HTTP %d). Try again." % status)
@@ -757,7 +760,7 @@ class Library:
             )
         raise LauncherFailure(NOT_ANSWERING % "a part was not stored")
 
-    def _copy_out(self, response, headers, requested) -> dict:
+    def _copy_out(self, response, headers, requested, expected_sha256) -> dict:
         """library_fetch, or library_vectorization with format: the bytes stream back, the result in X-Library-Result."""
         try:
             details = json.loads(base64.b64decode(headers.get("X-Library-Result", ""), validate=True).decode("utf-8"))
@@ -770,10 +773,12 @@ class Library:
             usable = False
         if not usable:
             raise LauncherFailure("The Mothership answered without a usable file. Try again.")
+        if expected_sha256 is not None and sha256 != expected_sha256:
+            raise LauncherFailure("The file changed during the download. Check the selected revision and fetch it again.")
         # After the server's own checks, as the stdio server checks dest_dir after access.
         directory = self.files.destination(requested=requested)
         path, reused = self.files.bring_out(response=response, name=name, size=size, sha256=sha256, directory=directory)
-        return structured(result=dict(result, path=path, name=os.path.basename(path), reused=reused))
+        return dict(result, path=path, name=os.path.basename(path), reused=reused)
 
     def _request(self, tool: str, token: str, data, content_type: str) -> urllib.request.Request:
         return urllib.request.Request(
@@ -786,19 +791,23 @@ class Library:
             },
         )
 
-    def _exchange(self, tool: str, build) -> tuple:
+    def _exchange(self, tool: str, build, download=None) -> tuple:
         """Sends one tool call. A dropped connection, an answer cut short or a busy gateway is tried again twice; a refused
         bearer once, after a refresh. Returns (status, headers, response, payload): response is the unread body of a 200
         that is not JSON, payload the JSON object of any other answer.
         """
         refreshed = False
+        expected_sha256 = None
         attempt = 0
         while True:
             attempt += 1
             token = self.credentials.current()
             started = time.monotonic()
             try:
-                status, headers, response = self.http.open(request=build(token))
+                request = build(token)
+                if self.log.operation:
+                    request.add_header("X-Request-Id", self.log.operation)
+                status, headers, response = self.http.open(request=request)
             except Unreachable:
                 self.log.event("warn", "http.unreachable", "Library._exchange", {"tool": tool, "attempt": attempt})
                 if attempt < ATTEMPTS:
@@ -810,6 +819,20 @@ class Library:
                 {"tool": tool, "status": status, "attempt": attempt, "ms": int((time.monotonic() - started) * 1000)},
             )
             json_answer = (headers.get("Content-Type") or "").split(";")[0].strip() == "application/json"
+            if status == 200 and download is not None:
+                # Share the gateway retry budget and pin the original bytes across retries.
+                try:
+                    with response:
+                        if json_answer:
+                            raise LauncherFailure("The Mothership answered without a file. Try again.")
+                        result = self._copy_out(response=response, headers=headers, requested=download.get("dest_dir"), expected_sha256=expected_sha256)
+                    return status, headers, None, {"result": result}
+                except InterruptedDownload as failure:
+                    if attempt >= ATTEMPTS:
+                        raise
+                    expected_sha256 = failure.sha256
+                    time.sleep(_backoff(retry_after=None, attempt=attempt))
+                    continue
             if status == 200 and not json_answer:
                 return status, headers, response, None
             if status == 200:
@@ -943,7 +966,9 @@ class Worker:
             self.parked = False
             if job is None:
                 return
+            self.log.operation = os.urandom(16).hex()
             self._handle(request_id=job[0], params=job[1])
+            self.log.operation = None
             self.finished += 1
 
     def _handle(self, request_id, params: dict) -> None:
@@ -951,6 +976,7 @@ class Worker:
             return
         if request_id in self.cancelled:
             self.cancelled.discard(request_id)
+            self.log.event("info", "tool.cancelled", "Worker._handle", {"stage": "queued"})
             return
         name = params.get("name")
         known = isinstance(name, str) and name in self.tool_names
@@ -972,11 +998,12 @@ class Worker:
         except Exception as failure:  # A launcher bug must answer the call, never hang the agent.
             self.log.event("error", "tool.crash", "Worker._handle", {"tool": logged_name, "class": type(failure).__name__})
             result, outcome = tool_error("The library launcher failed during this call. Try again."), "crash"
+        cancelled = request_id in self.cancelled or self.closing
         self.log.event(
             "info", "tool.call", "Worker._handle",
-            {"tool": logged_name, "outcome": outcome, "seconds": round(time.monotonic() - started, 3)},
+            {"tool": logged_name, "outcome": outcome, "cancelled": cancelled, "seconds": round(time.monotonic() - started, 3)},
         )
-        if request_id in self.cancelled:
+        if cancelled:
             self.cancelled.discard(request_id)
             return
         self.send({"jsonrpc": "2.0", "id": request_id, "result": result})

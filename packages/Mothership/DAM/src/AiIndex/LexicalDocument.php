@@ -29,7 +29,7 @@ final class LexicalDocument
         $removed = array_flip(AssetTagWriter::removedNames($asset->id));
         $kept = fn (string $word) => ! isset($removed[mb_strtolower(trim($word))]);
         // P5c (D8): a disabled term's open suggestions leave search.
-        $vocabulary = app(AiVocabulary::class)->enabledLabels();
+        $vocabulary = app(AiVocabulary::class)->enabledLabels(assetId: (int) $asset->id);
         // Open suggestions only: an accepted one is a human tag above while it stays on the file, and must go when
         // a person takes that tag off; a dismissed one never counts.
         $aiTerms = DB::table('dam_ai_tags')->where('asset_id', $asset->id)->where('status', 'suggested')->pluck('term')->all();

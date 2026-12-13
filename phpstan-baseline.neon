@@ -1861,24 +1861,6 @@ parameters:
 			path: packages/Mothership/DAM/src/Http/Controllers/FileController.php
 
 		-
-			message: '#^Parameter \#1 \$object of method Mothership\\DAM\\Services\\DngPreviewService\:\:ensureForObject\(\) expects Mothership\\DAM\\Models\\FileObject, Illuminate\\Database\\Eloquent\\Model\|null given\.$#'
-			identifier: argument.type
-			count: 1
-			path: packages/Mothership/DAM/src/Http/Controllers/FileController.php
-
-		-
-			message: '#^Parameter \#2 \$object of method Mothership\\DAM\\Http\\Controllers\\FileController\:\:sourceExtension\(\) expects Mothership\\DAM\\Models\\FileObject, Illuminate\\Database\\Eloquent\\Model\|null given\.$#'
-			identifier: argument.type
-			count: 1
-			path: packages/Mothership/DAM/src/Http/Controllers/FileController.php
-
-		-
-			message: '#^Parameter \$object of method Mothership\\DAM\\Http\\Controllers\\FileController\:\:imageDerivative\(\) expects Mothership\\DAM\\Models\\FileObject, Illuminate\\Database\\Eloquent\\Model\|null given\.$#'
-			identifier: argument.type
-			count: 1
-			path: packages/Mothership/DAM/src/Http/Controllers/FileController.php
-
-		-
 			message: '#^Parameter \$object of method Mothership\\DAM\\Services\\ContentStore\:\:deliver\(\) expects Mothership\\DAM\\Models\\FileObject, Illuminate\\Database\\Eloquent\\Model\|null given\.$#'
 			identifier: argument.type
 			count: 1

@@ -96,11 +96,14 @@ class Log:
         default = os.path.join(os.path.expanduser("~"), "Library/Logs/mothership-mcp-launcher.jsonl")
         enabled = environ.get("MOTHERSHIP_MCP_LAUNCHER_LOG", "") in ("1", "true")
         self.path = environ.get("MOTHERSHIP_MCP_LAUNCHER_LOG_PATH", default) if enabled else None
+        self.operation = None
         self.run_id = environ.get(RUN_KEY) or "%d-%d" % (os.getpid(), int(time.time()))
 
     def event(self, level, event, loc, ctx):
         if self.path is None:
             return
+        if self.operation is not None:
+            ctx = dict(ctx, operation=self.operation)
         now = time.time()
         stamp = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(now)) + ".%03dZ" % int((now % 1) * 1000)
         line = {"ts": stamp, "run_id": self.run_id, "level": level, "event": event, "loc": loc, "ctx": ctx}

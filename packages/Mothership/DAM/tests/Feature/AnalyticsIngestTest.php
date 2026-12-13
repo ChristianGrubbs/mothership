@@ -65,19 +65,21 @@ it('accepts bounded error coordinates while refusing messages and arbitrary bund
     $admin = Admin::factory()->create(['status' => 1]);
     $props = ['kind'  => 'error', 'route' => 'admin.dam.index', 'error_type' => 'TypeError',
         'source_kind' => 'bundle', 'bundle' => 'app-Abc123_d.js', 'line' => 10, 'column' => 20];
-    $document = ['kind' => 'error', 'route' => 'admin.dam.index', 'source_kind' => 'document', 'line' => 1200, 'column' => 30];
+    $document = ['kind' => 'error', 'route' => 'admin.home.index', 'source_kind' => 'document', 'line' => 1200, 'column' => 30,
+        'navigation'    => 'document', 'phase' => 'startup', 'category' => 'resize-loop'];
     analyticsIngestAs($admin, [
         analyticsClientEvent('client.error.raised', ['p' => $props]),
         analyticsClientEvent('client.error.raised', ['p' => $document]),
         analyticsClientEvent('client.error.raised', ['p' => $props + ['message' => 'private']]),
         analyticsClientEvent('client.error.raised', ['p' => array_replace($props, ['bundle' => 'customer-name.js'])]),
         analyticsClientEvent('client.error.raised', ['p' => array_replace($props, ['error_type' => 'private'])]),
+        analyticsClientEvent('client.error.raised', ['p' => array_replace($document, ['category' => 'private'])]),
     ])->assertNoContent();
     $rows = DB::table(EventStore::TABLE)->where('name', 'client.error.raised')->orderBy('id')->get();
     expect($rows)->toHaveCount(2)
         ->and(json_decode($rows[0]->props, true))->toBe($props)
         ->and(json_decode($rows[1]->props, true))->toBe($document)
-        ->and(analyticsDrops())->toBe(['unknown_field' => 3]);
+        ->and(analyticsDrops())->toBe(['unknown_field' => 4]);
 });
 
 it('stores route views with declared device context and drops undeclared context', function () {

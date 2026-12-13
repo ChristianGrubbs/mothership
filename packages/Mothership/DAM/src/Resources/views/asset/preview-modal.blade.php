@@ -37,6 +37,7 @@
         : ($bytes >= 1024 ? number_format($bytes / 1024, 1) . ' KB' : ($bytes > 0 ? $bytes . ' B' : null));
 
     $initialPreviewData = [
+        'fileReference'        => $technicalInfo['fileReference'] ?? null,
         'file_name'            => $asset->file_name,
         'display_name'         => $asset->display_name,
         'extension'            => $asset->extension,
@@ -285,13 +286,14 @@
 
             adobeIcon(adobe) { return window.MothershipAdobe?.icon(adobe) || ''; },
             async restoreRequestedMember() {
-                const raw = new URLSearchParams(window.location.search).get('file');
+                const query = new URLSearchParams(window.location.search);
+                const raw = query.get('file');
                 if (raw === null) return;
                 const fileId = Number(raw);
                 const assetId = Number(this.previewData.id);
                 this.memberPending = true;
                 try {
-                    if (! Number.isSafeInteger(fileId) || fileId <= 0) throw new Error('Unavailable member');
+                    if (query.getAll('file').length !== 1 || ! /^[1-9]\d*$/.test(raw) || ! Number.isSafeInteger(fileId)) throw new Error('Unavailable member');
                     const {data} = await this.$axios.get(@js(route('admin.dam.assets.files.index', ['asset' => '__ASSET__'])).replace('__ASSET__', assetId));
                     if (Number(this.previewData.id) !== assetId || new URLSearchParams(window.location.search).get('file') !== raw) return;
                     const files = (data?.files || []).filter((file) => Number(file.asset_id) === assetId && file.attachment_id && file.stack_member !== false);
@@ -614,6 +616,7 @@
                 this.memberUnavailable = false;
 
                 this.previewData = {
+                    fileReference:         data.fileReference ?? null,
                     file_name:             data.asset.file_name,
                     display_name:          data.asset.display_name,
                     extension:             data.asset.extension,

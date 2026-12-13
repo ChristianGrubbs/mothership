@@ -30,7 +30,7 @@
     "src": "node_modules/three/examples/jsm/libs/draco/gltf/draco_wasm_wrapper.js"
   },
   "src/Resources/assets/css/app.css": {
-    "file": "assets/app-DsvFyXjm.css",
+    "file": "assets/app-LGbJ93Xw.css",
     "src": "src/Resources/assets/css/app.css",
     "isEntry": true
   },
@@ -151,7 +151,7 @@
     "src": "src/Resources/assets/images/preview/video.svg"
   },
   "src/Resources/assets/js/analytics/collector.js": {
-    "file": "assets/collector-DFbcV5g0.js",
+    "file": "assets/collector-0mVWPcDA.js",
     "name": "collector",
     "src": "src/Resources/assets/js/analytics/collector.js",
     "isEntry": true

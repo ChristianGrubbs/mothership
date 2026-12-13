@@ -78,6 +78,7 @@ async function browser({sample = 0, configured = true, names = [], width = 1280,
         await settle();
     };
     return {sent, context, observers, entries, event, navigate, config,
+        replaceConfig: destination => { shown = destination; },
         hide: async () => { document.visibilityState = 'hidden'; await event('visibilitychange'); },
         show: () => { document.visibilityState = 'visible'; now += 10000; },
     };
@@ -180,6 +181,46 @@ test('global error listeners retain cap five and never export message, stack or 
     assert.equal(page.sent[1].p.kind, 'rejection');
     assert.ok(!JSON.stringify(page.sent).includes('private'));
 });
+
+test('early browser diagnostics are bounded and never expose the message', async () => {
+    const page = await browser({sample: .2, extra: {o: 'admin.home.index'}});
+    page.context.performance.now = () => 85;
+    await page.event('error', {message: 'ResizeObserver loop completed with undelivered notifications.'});
+    await page.event('error', {message: 'ResizeObserver loop limit exceeded'});
+    await page.event('error', {message: 'Script error.'});
+    page.context.performance.now = () => 1800;
+    await page.event('error', {message: 'Script error. private'});
+    await page.hide();
+    assert.deepEqual(page.sent.map(e => e.p.category), ['resize-loop', 'resize-loop', 'opaque-script', undefined]);
+    assert.deepEqual(page.sent.map(e => e.p.phase), ['startup', 'startup', 'startup', 'later']);
+    assert.ok(!JSON.stringify(page.sent).includes('private'));
+});
+
+for (const [event, kind] of [['error', 'error'], ['unhandledrejection', 'rejection']]) {
+    test(`${kind} uses the visible route during navigation and restore while vitals stay with Home`, async () => {
+        const page = await browser({extra: {o: 'admin.home.index'}});
+        const library = {...page.config, o: 'admin.dam.index'};
+        await page.event(event);
+        // Destination scripts can fail before the SPA announces a successful mount.
+        page.replaceConfig(library);
+        await page.event(event);
+        await page.navigate(library);
+        await page.event(event);
+        await page.navigate(null);
+        for (let i = 0; i < 5; i++) await page.event(event);
+        page.replaceConfig({...page.config, o: 'admin.dam.assets.edit'});
+        await page.event('pageshow', {persisted: true});
+        await page.event(event);
+        await page.entries('layout-shift', [{startTime: 20500, value: .1, hadRecentInput: false}]);
+        await page.hide();
+        const errors = page.sent.filter(e => e.n === 'client.error.raised');
+        assert.deepEqual(errors.map(e => e.p.route), ['admin.home.index', 'admin.dam.index', 'admin.dam.index', 'admin.dam.assets.edit']);
+        assert.ok(errors.every(e => e.p.kind === kind));
+        assert.deepEqual(errors.map(e => e.p.navigation), ['document', 'spa', 'spa', 'restore']);
+        const vitals = page.sent.filter(e => e.n === 'client.web_vitals.sampled');
+        assert.ok(vitals.length && vitals.every(e => e.p.route === 'admin.home.index'));
+    });
+}
 
 test('route views follow the shown config and never send a stale route across an opt-out boundary', async () => {
     const page = await browser({names: ['route.viewed']});

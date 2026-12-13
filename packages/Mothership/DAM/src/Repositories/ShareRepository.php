@@ -6,12 +6,14 @@ use DateTimeInterface;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Mothership\Core\Eloquent\Repository;
 use Mothership\DAM\Analytics\ActorResolver;
 use Mothership\DAM\Analytics\CollectorConfig;
 use Mothership\DAM\Analytics\DamEvent;
 use Mothership\DAM\Analytics\DamEvents;
+use Mothership\DAM\Models\AssetCollection;
 use Mothership\DAM\Models\Share;
 
 class ShareRepository extends Repository
@@ -189,6 +191,24 @@ class ShareRepository extends Repository
         return (bool) $share->delete();
     }
 
+    /** Called inside the link edit transaction, after the controller checks ownership and confirmation. */
+    public function saveSettings(Share $share, array $changes): void
+    {
+        if ($share->share_type === Share::TYPE_COLLECTION && array_key_exists('expires_at', $changes)) {
+            // Match the pruner's lock order. Only a disposable selection follows its sole link's expiry.
+            // An ordinary or repurposed collection always keeps its independent deadline.
+            $collection = AssetCollection::query()->whereKey($share->target_id)->lockForUpdate()->firstOrFail();
+            if ($collection->selection_prune_at !== null) {
+                $share = Share::query()->whereKey($share->id)->lockForUpdate()->firstOrFail();
+                $collection->expires_at = $changes['expires_at'];
+                $collection->selection_prune_at = $changes['expires_at'];
+                $collection->save();
+            }
+        }
+
+        $share->fill($changes)->save();
+    }
+
     /**
      * $renewExpiry true sets $expiresAt in the same write that clears the revocation, so the link is never
      * live under its old expiry.
@@ -201,13 +221,13 @@ class ShareRepository extends Repository
             return false;
         }
 
-        $share->revoked_at = null;
+        $changes = ['revoked_at' => null];
 
         if ($renewExpiry) {
-            $share->expires_at = $expiresAt ? Carbon::instance($expiresAt) : null;
+            $changes['expires_at'] = $expiresAt ? Carbon::instance($expiresAt) : null;
         }
 
-        $share->save();
+        DB::transaction(fn () => $this->saveSettings(share: $share, changes: $changes));
 
         return true;
     }

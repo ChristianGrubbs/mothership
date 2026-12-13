@@ -295,6 +295,22 @@ return [
     [
         'key'   => 'dam.asset.process',
         'name'  => 'dam::app.admin.acl.process',
+        'route' => 'admin.dam.watermarks.options',
+        'sort'  => 14,
+    ], [
+        'key'   => 'dam.asset.process',
+        'name'  => 'dam::app.admin.acl.process',
+        'route' => 'admin.dam.watermarks.store',
+        'sort'  => 14,
+    ], [
+        'key'   => 'dam.asset.process',
+        'name'  => 'dam::app.admin.acl.process',
+        'route' => 'admin.dam.watermarks.show',
+        'sort'  => 14,
+    ],
+    [
+        'key'   => 'dam.asset.process',
+        'name'  => 'dam::app.admin.acl.process',
         'route' => 'admin.dam.batches.store',
         'sort'  => 14,
     ], [

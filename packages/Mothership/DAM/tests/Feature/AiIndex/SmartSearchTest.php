@@ -63,6 +63,19 @@ it('finds by caption words and by meaning, best first, with AI and page hints', 
         ->and($handbook['match']['ai'])->toBeTrue();
 });
 
+it('keeps the best page and access filter across vector batches', function () {
+    $weak = ['asset_id' => $this->parking->id, 'kind' => 'pdf_page', 'page' => 1, 'vector' => VectorCodec::encode([0, 1, 0]), 'text' => 'parking', 'model' => 'm'];
+    foreach (range(1, 10) as $batch) {
+        DB::table('dam_ai_vectors')->insert(array_fill(0, 100, $weak));
+    }
+    DB::table('dam_ai_vectors')->insert([...$weak, 'page' => 12, 'vector' => VectorCodec::encode([1, 0, 0]), 'text' => 'Late match']);
+
+    $hits = app(SmartSearch::class)->rank(
+        viewer: auth()->guard('admin')->user(), candidates: Asset::query()->whereKey($this->parking->id), query: 'falcon'
+    );
+    expect($hits)->toBe([['id' => $this->parking->id, 'match' => ['ai' => true, 'page' => 12, 'snippet' => 'Late match']]]);
+});
+
 it('finds an unindexed asset by file name with smart search on', function () {
     expect(array_column(smartSearch(['search' => 'falcon-notes'])->json('assets'), 'id'))->toContain($this->plain->id);
 });

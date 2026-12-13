@@ -146,6 +146,7 @@ class CollectionService
         DB::transaction(function () use ($collection, $data, &$revoked) {
             $locked = AssetCollection::query()->where('id', $collection->id)->lockForUpdate()->firstOrFail();
 
+            $locked->selection_prune_at = null;
             $locked->fill(array_intersect_key($data, array_flip(['name', 'description', 'audience', 'expires_at', 'status'])))->save();
 
             if (array_key_exists('slug', $data)) {
@@ -171,13 +172,43 @@ class CollectionService
     /** Deletes the collection with its members, audience and redirects (cascade), and its links. Never an asset. */
     public function delete(AssetCollection $collection, Admin $actor): void
     {
-        DB::transaction(function () use ($collection) {
-            Share::query()->where('share_type', Share::TYPE_COLLECTION)->where('target_id', $collection->id)->delete();
-            AssetCollection::query()->where('id', $collection->id)->delete();
-            $this->decisions()->forgetTarget(kind: ValueDecisions::KIND_COLLECTION, targetIds: (int) $collection->id);
-        });
+        DB::transaction(fn () => $this->deleteCollection($collection));
 
         CollectionLog::write('collection.deleted', ['collection_id' => (int) $collection->id, 'actor_id' => (int) $actor->id]);
+    }
+
+    private function deleteCollection(AssetCollection $collection): void
+    {
+        Share::query()->where('share_type', Share::TYPE_COLLECTION)->where('target_id', $collection->id)->delete();
+        AssetCollection::query()->where('id', $collection->id)->delete();
+        $this->decisions()->forgetTarget(kind: ValueDecisions::KIND_COLLECTION, targetIds: (int) $collection->id);
+    }
+
+    /** A subsequent edit, membership change or new link converts the selection to a regular collection. */
+    private function retain(AssetCollection $collection): void
+    {
+        AssetCollection::query()->whereKey($collection->id)->whereNotNull('selection_prune_at')->update(['selection_prune_at' => null]);
+    }
+
+    public function pruneSelections(): int
+    {
+        $due = AssetCollection::query()->where('selection_prune_at', '<=', now())->where('expires_at', '<=', now());
+        $deleted = 0;
+        foreach ((clone $due)->select('id')->lazyById() as $candidate) {
+            $deleted += DB::transaction(function () use ($candidate, $due) {
+                $collection = (clone $due)->whereKey($candidate->id)->lockForUpdate()->first();
+                if (! $collection) {
+                    return 0;
+                }
+
+                $this->deleteCollection($collection);
+                CollectionLog::write('collection.selection.expired', ['collection_id' => (int) $collection->id]);
+
+                return 1;
+            });
+        }
+
+        return $deleted;
     }
 
     /**
@@ -192,6 +223,7 @@ class CollectionService
         DB::transaction(function () use ($collection, $userIds, $groupIds) {
             AssetCollection::query()->where('id', $collection->id)->lockForUpdate()->first();
             $this->writeAudience(collection: $collection, userIds: $userIds, groupIds: $groupIds);
+            $this->retain($collection);
         });
 
         CollectionLog::write('collection.audience.changed', [
@@ -261,6 +293,9 @@ class CollectionService
             }
 
             // A person adding it again lifts their earlier removal (roadmap §3.4); a rule never does.
+            if ($added !== []) {
+                $this->retain($collection);
+            }
             if ($source === 'manual' && $added !== []) {
                 $this->decisions()->clear(assetIds: $added, kind: ValueDecisions::KIND_COLLECTION, targetId: (int) $collection->id);
             }
@@ -281,9 +316,11 @@ class CollectionService
     /** Removes one member; 404 when it is not one. Access through the collection ends with the next request. */
     public function removeMember(AssetCollection $collection, Admin $actor, int $assetId): void
     {
-        $deleted = DB::table('dam_collection_assets')->where('collection_id', $collection->id)->where('asset_id', $assetId)->delete();
-
-        abort_if($deleted === 0, 404, trans('dam::app.admin.dam.collections.member-not-found'));
+        DB::transaction(function () use ($collection, $assetId) {
+            $this->retain($collection);
+            $deleted = DB::table('dam_collection_assets')->where('collection_id', $collection->id)->where('asset_id', $assetId)->delete();
+            abort_if($deleted === 0, 404, trans('dam::app.admin.dam.collections.member-not-found'));
+        });
 
         // A person's removal is a tombstone no automation rule overrides (roadmap §3.4).
         if (! AutomationOrigin::active()) {
@@ -312,6 +349,7 @@ class CollectionService
             sort($given);
 
             abort_unless($given === $current && count(array_unique($ids)) === count($ids), 422, trans('dam::app.admin.dam.collections.reorder-stale'));
+            $this->retain($collection);
 
             foreach ($ids as $position => $id) {
                 DB::table('dam_collection_assets')->where('collection_id', $collection->id)->where('asset_id', $id)->update(['position' => $position]);
@@ -373,6 +411,8 @@ class CollectionService
 
             abort_if(Share::query()->active()->where('share_type', Share::TYPE_COLLECTION)->where('target_id', $collection->id)->exists(),
                 422, trans('dam::app.admin.dam.collections.link-exists'));
+
+            $this->retain($collection);
 
             return $this->shares->createForCollection(collectionId: (int) $collection->id, expiresAt: $expiresAt, userId: (int) $actor->id, name: $name, access: $access);
         });

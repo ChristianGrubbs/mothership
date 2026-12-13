@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Mothership\DAM\AiIndex\AiBridgeClient;
 use Mothership\DAM\AiIndex\AiIndexStore;
+use Mothership\DAM\AiIndex\AiVocabulary;
 use Mothership\DAM\AiIndex\MediaSample;
 use Mothership\DAM\AiIndex\MediaSampler;
 use Mothership\DAM\Jobs\AiIndexAsset;
@@ -49,6 +50,36 @@ beforeEach(function () {
         'bridge.test/embed' => fn ($request) => Http::response(['vectors' => array_map(fn () => [1, 0, 0], $request['texts']), 'model' => 'qwen3-embedding:0.6b']),
     ]);
     $this->loginAsAdmin();
+});
+
+it('merges reviewed studio terms into existing settings without exporting private tags or undoing removals', function () {
+    $motion = Tag::create(['name' => 'motion-graphics']);
+    $private = Tag::create(['name' => 'Private client']);
+    $this->asset->tags()->attach($private->id);
+    DB::table('dam_ai_vocabulary')->where('term', 'motion-graphics')->delete();
+    DB::table('dam_ai_vocabulary')->where('term', 'ui')->update(['enabled' => false]);
+    DB::table('dam_ai_vocabulary')->where('term', 'lab-work')->update(['enabled' => true, 'label' => 'Custom label']);
+    $migration = require __DIR__.'/../../src/Database/Migrations/2026_12_13_000101_refresh_library_ai_vocabulary.php';
+    $migration->up();
+    $migration->up();
+    $this->answer = ['tags' => ['ui', 'motion-graphics'], 'keywords' => ['Motion design', 'Private client']];
+    vocabRunIndex($this->asset->id);
+    expect($this->sent[0])->toContain('motion-graphics', 'lab-work')->not->toContain('ui', 'private-client', 'classroom-instruction')
+        ->and(app(AiVocabulary::class)->enabledTerm('motion-graphics')['maps_to_tag_id'])->toBe((int) $motion->id)
+        ->and(app(AiVocabulary::class)->enabledTerm('lab-work')['label'])->toBe('Custom label')
+        ->and(app(AiIndexStore::class)->suggestedTags($this->asset->id))->toBe([['term' => 'motion-graphics', 'label' => 'Motion graphics']]);
+    DB::table('dam_asset_tag_tombstones')->insert(['asset_id' => $this->asset->id, 'tag_id' => $motion->id]);
+    expect(app(AiIndexStore::class)->suggestedTags($this->asset->id))->toBe([])
+        ->and($this->asset->tags()->pluck('dam_tags.id')->all())->toBe([$private->id]);
+});
+
+it('keeps the same studio labels and synonym resolution when reading the config fallback', function () {
+    $vocabulary = new AiVocabulary;
+    $labels = $vocabulary->enabledLabels();
+    DB::table('dam_ai_vocabulary')->delete();
+    $fallback = new AiVocabulary;
+    expect($fallback->enabledLabels())->toEqual($labels)
+        ->and($fallback->resolve(tags: [], keywords: ['Motion design', 'user interface']))->toBe(['motion-graphics', 'ui']);
 });
 
 it('is seeded from config and asks the bridge for enabled terms only', function () {

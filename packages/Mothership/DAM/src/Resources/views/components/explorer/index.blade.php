@@ -1,4 +1,7 @@
 @include('dam::components.explorer.context-menu')
+@if (bouncer()->hasPermission('dam.collections.create') && bouncer()->hasPermission('dam.collections.update'))
+    @include('dam::components.explorer.selection-link')
+@endif
 
 <x-dam::asset.drop-upload />
 

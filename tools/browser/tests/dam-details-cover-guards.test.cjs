@@ -3,7 +3,7 @@
 // While another of a stack's files is on show on the details page, nothing changes the cover. The REAL component
 // scripts of the details page (rename, re-upload, delete, move, the AI card) run with a recording $axios, and each
 // entry point is called as a person (or a late confirm answer) would reach it: zero requests go out. The header
-// offers only the note and "Back to cover" then, and Back to cover restores the whole header.
+// offers member controls then, and Back to cover restores the whole header.
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -80,8 +80,8 @@ async function withBrowser(run) {
     try { await run(browser); } finally { await browser.close(); }
 }
 
-async function newPage(browser) {
-    const page = await browser.newPage({viewport: {width: 1280, height: 900}});
+async function newPage(browser, options = {}) {
+    const page = await browser.newPage({viewport: {width: 1280, height: 900}, ...options});
     page.problems = [];
     page.on('pageerror', (error) => page.problems.push(error.message));
     page.on('console', (message) => { if (/was accessed during render but is not defined|Unhandled error/.test(message.text())) page.problems.push(message.text()); });
@@ -506,7 +506,7 @@ for (const outcome of ['success', 'rejection']) {
 
 /** The header's slots exactly as edit.blade.php has them; every control is a visible stand-in button (dialogs, which draw nothing until opened, are not), the real wrappers are real. */
 async function mountHeader(browser) {
-    const page = await newPage(browser);
+    const page = await newPage(browser, {hasTouch: true});
     const edit = read('asset/edit.blade.php');
     const slots = ['button-one', 'button-two', 'button-three', 'button-four', 'navButtons']
         .map((name) => new RegExp(`<x-slot:${name}>([\\s\\S]*?)</x-slot>`).exec(edit)[1]).join('\n')
@@ -518,7 +518,9 @@ async function mountHeader(browser) {
     // The two header components' real registrations (the module block they sit in also holds the page's big component).
     const registration = (name) => new RegExp(`app\\.component\\('${name}',[\\s\\S]*?\\n            \\}\\);`).exec(edit)[0];
     await page.evaluate(() => { window.definitions = {}; window.app = {component: (name, definition) => { window.definitions[name] = definition; }}; });
-    await page.addScriptTag({content: registration('v-dam-cover-only') + registration('v-dam-stack-back')});
+    const initial = {asset_id: 7, file_id: 1, file_name: 'cover.png', sha256: 'cover-digest'};
+    await page.addScriptTag({content: replaceCalls(registration('v-dam-cover-only') + registration('v-dam-stack-back'), () => JSON.stringify(initial))});
+    await page.addScriptTag({content: replaceCalls(read('asset/preview-modal/info-panel-script.blade.php').match(/<script>([\s\S]*?)<\/script>/)[1], () => '"x"')});
     await page.evaluate(({slots, templates}) => {
         const app = Vue.createApp({template: `<div>${slots}</div>`});
         app.component('v-dam-cover-only', window.definitions['v-dam-cover-only']);
@@ -531,7 +533,59 @@ async function mountHeader(browser) {
     return page;
 }
 
-browserTest('over another stacked file the header offers only the note and one "Back to cover" button; Back to cover restores the whole header', () => withBrowser(async (browser) => {
+browserTest('watermark placement follows the selected video through picker, drag, save and download', () => withBrowser(async browser => {
+    const page = await newPage(browser);
+    const source = read('components/batch/watermark-download.blade.php');
+    const body = source.match(/<x-slot:content>([\s\S]*?)<\/x-slot>/)[1].replace(/@\{\{/g, '{{');
+    const messages = {watermark: {}, viewer: {}, params: {}, validation: {}};
+    await page.addScriptTag({content: replaceCalls(source.match(/<script type="module">([\s\S]*?)<\/script>/)[1],
+        call => call.includes('trans(') ? JSON.stringify(messages) : '"/options"')});
+    await page.addStyleTag({content: '[data-dam-watermark-stage]{position:relative} [data-dam-watermark-image]{position:absolute}'});
+    await page.route('**/mark.svg', route => route.fulfill({contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40"/></svg>'}));
+    await page.evaluate(body => {
+        const app = Vue.createApp({...window.definitions['v-dam-watermark'], template: '<div>' + body + '<modal ref="dialog"/></div>'});
+        app.component('modal', {template: '<div/>', methods: {open() {}, close() {}}});
+        app.config.globalProperties.$emitter = window.emitter;
+        window.emitter.on('dam-asset-picker:open', ({onAssign}) => onAssign([42]));
+        window.damDownload = {start({url}) { window.download = url; }};
+        const options = {ratio: '4:3', layouts: [], images: []};
+        app.config.globalProperties.$axios = {
+            async get(url, config) {
+                if (url === '/status') return {data: {state: window.polled++ ? 'ready' : 'running'}};
+                if (config.params.picked === 42) options.images = [{asset_id: 42, file_id: 314, url: '/mark.svg', name: 'mark.png'}];
+                return {data: {...options}};
+            },
+            async post(url, request) {
+                window.log.requests.push(request);
+                return {data: request.action === 'layout' ? {...options, layouts: [request]} : {url: '/status'}};
+            },
+        };
+        window.polled = 0;
+        window.editor = app.mount('#app');
+        window.emitter.emit('dam:watermark-open', {asset_id: 7, file_id: 21, file_name: 'member.mp4'});
+    }, body);
+    await page.locator('[data-dam-watermark-pick]').click();
+    const logo = page.locator('[data-dam-watermark-image]');
+    await page.waitForFunction(() => window.editor.imageReady);
+    const box = await logo.boundingBox();
+    await page.mouse.move(box.x + 5, box.y + 5);
+    await page.mouse.down();
+    await page.mouse.move(box.x - 60, box.y - 55);
+    await page.mouse.up();
+    await page.locator('[data-dam-watermark-save]').click();
+    const saved = await page.evaluate(() => window.log.requests[0]);
+    assert.equal(saved.ratio, '4:3');
+    assert.ok(saved.x < 0.9 && saved.y < 0.9);
+    await page.locator('[data-dam-watermark-render]').click();
+    assert.deepEqual(await page.evaluate(() => window.log.requests[1]), {...saved, action: 'download'});
+    assert.equal(saved.file_id, 21);
+    assert.equal(saved.overlay_file_id, 314);
+    await page.waitForFunction(() => window.download, null, {timeout: 6000});
+    assert.equal(await page.evaluate(() => window.download), '/status?download=1');
+    assert.deepEqual(page.problems, []);
+}));
+
+browserTest('the header offers the selected download and keeps cover edits hidden until Back to cover', () => withBrowser(async (browser) => {
     const page = await mountHeader(browser);
     const visibleControls = () => page.evaluate(() => [...document.querySelectorAll('#app button, #app a')].filter((el) => el.getClientRects().length > 0).map((el) => el.dataset.testControl || el.textContent.trim()));
     const onCover = await visibleControls();
@@ -543,12 +597,36 @@ browserTest('over another stacked file the header offers only the note and one "
 
     await page.evaluate(() => window.showAlternate());
     await page.locator('[data-dam-stack-file-bar]').waitFor();
-    // Back to cover is the one action over another file; every cover action stays hidden with the rest.
-    assert.deepEqual(await visibleControls(), ['Back to cover'], 'something besides Back to cover is on offer over another file');
+    assert.deepEqual(await visibleControls(), ['Back to cover', 'copy-asset-info'], 'no member download URL means no download');
+    const copy = page.locator('[data-dam-details-copy-asset-info]');
+    assert.equal(await copy.isDisabled(), true);
+    await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {value: {writeText: async text => { window.copied = text; }}}));
+    await page.evaluate(() => window.emitter.emit('dam:stack-file-shown', {assetId: 7, file: {
+        id: 2, assetId: 7, fileName: 'notes.txt', downloadUrl: '/f/2?download=1',
+        reference: {asset_id: 7, file_id: 2, file_name: 'notes.txt', sha256: 'second-digest'},
+    }}));
+    assert.deepEqual(await visibleControls(), ['Back to cover', 'download_original', 'copy-asset-info']);
+    await require('./support/dam-details-touch.cjs').checkHeaderTouch({page});
+    await copy.click();
+    assert.match(await page.evaluate(() => window.copied), /asset_id=7 · file_id=2 · SHA-256=second-digest$/);
+    const download = page.locator('[data-dam-member-download]');
+    assert.equal(await download.getAttribute('href'), '/f/2?download=1');
+    assert.equal(await download.getAttribute('data-dam-download-name'), 'notes.txt');
+    await page.route('**/f/2?download=1', route => route.fulfill({headers: {'Content-Disposition': 'attachment; filename="notes.txt"'}, body: 'second member'}));
+    const [saved] = await Promise.all([page.waitForEvent('download'), download.click()]);
+    assert.equal(saved.suggestedFilename(), 'notes.txt');
+    assert.equal(fs.readFileSync(await saved.path(), 'utf8'), 'second member');
     assert.match(await page.locator('[data-dam-stack-file-note]').textContent(), /Viewing a stack file\. Select the cover to edit, rename or replace\./);
 
     await page.locator('[data-dam-back-to-cover]').click();
     await page.waitForFunction(() => ! document.querySelector('[data-dam-stack-file-bar]'));
     assert.deepEqual(await visibleControls(), onCover, 'Back to cover did not restore the whole header');
+    await copy.click();
+    assert.match(await page.evaluate(() => window.copied), /asset_id=7 · file_id=1 · SHA-256=cover-digest$/);
+    await page.evaluate(() => window.emitter.emit('dam-asset-changed', {asset: {id: 8}, fileReference: {
+        asset_id: 8, file_id: 3, file_name: 'notes.txt', sha256: 'next-digest',
+    }}));
+    await copy.click();
+    assert.match(await page.evaluate(() => window.copied), /asset_id=8 · file_id=3 · SHA-256=next-digest$/);
     assert.deepEqual(page.problems, []);
 }));

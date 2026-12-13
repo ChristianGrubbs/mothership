@@ -343,7 +343,7 @@ class AiIndexStore
     public function suggestedTags(int $assetId): array
     {
         // P5c (D8): only enabled terms; a disabled term's open suggestions leave the asset page.
-        $vocabulary = app(AiVocabulary::class)->enabledLabels();
+        $vocabulary = app(AiVocabulary::class)->enabledLabels(assetId: $assetId);
         // A suggestion naming a tag a person removed from this file is not offered again (P4 D8).
         $removed = array_flip(AssetTagWriter::removedNames($assetId));
 

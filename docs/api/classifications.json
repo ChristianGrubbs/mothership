@@ -2543,6 +2543,24 @@
     "reviewed": true
   },
   {
+    "id": "GET * /admin/dam/watermarks",
+    "kind": "internal",
+    "reason": "Browser/session, installer or framework implementation interface; not a supported bearer integration operation. Actual middleware remains in the route inventory.",
+    "sources": [
+      "packages/Mothership/DAM/src/Http/Controllers/Asset/WatermarkDownloadController.php"
+    ],
+    "reviewed": true
+  },
+  {
+    "id": "GET * /admin/dam/watermarks/{id}",
+    "kind": "internal",
+    "reason": "Browser/session, installer or framework implementation interface; not a supported bearer integration operation. Actual middleware remains in the route inventory.",
+    "sources": [
+      "packages/Mothership/DAM/src/Http/Controllers/Asset/WatermarkDownloadController.php"
+    ],
+    "reviewed": true
+  },
+  {
     "id": "GET * /admin/dashboard",
     "kind": "internal",
     "reason": "Browser/session, installer or framework implementation interface; not a supported bearer integration operation. Actual middleware remains in the route inventory.",
@@ -6121,6 +6139,24 @@
     "reason": "Laravel HEAD alias; see corresponding GET identity.",
     "sources": [
       "packages/Mothership/DAM/src/Http/Controllers/UploadRequestController.php"
+    ],
+    "reviewed": true
+  },
+  {
+    "id": "HEAD * /admin/dam/watermarks",
+    "kind": "head-alias",
+    "reason": "Laravel HEAD alias; see corresponding GET identity.",
+    "sources": [
+      "packages/Mothership/DAM/src/Http/Controllers/Asset/WatermarkDownloadController.php"
+    ],
+    "reviewed": true
+  },
+  {
+    "id": "HEAD * /admin/dam/watermarks/{id}",
+    "kind": "head-alias",
+    "reason": "Laravel HEAD alias; see corresponding GET identity.",
+    "sources": [
+      "packages/Mothership/DAM/src/Http/Controllers/Asset/WatermarkDownloadController.php"
     ],
     "reviewed": true
   },
@@ -9717,6 +9753,15 @@
     "reviewed": true
   },
   {
+    "id": "POST * /admin/dam/assets/{asset}/approve",
+    "kind": "internal",
+    "reason": "Browser/session, installer or framework implementation interface; not a supported bearer integration operation. Actual middleware remains in the route inventory.",
+    "sources": [
+      "packages/Mothership/DAM/src/Http/Controllers/Asset/AssetAvailabilityController.php"
+    ],
+    "reviewed": true
+  },
+  {
     "id": "POST * /admin/dam/assets/{asset}/attachments/{attachment}/promote",
     "kind": "internal",
     "reason": "Browser/session, installer or framework implementation interface; not a supported bearer integration operation. Actual middleware remains in the route inventory.",
@@ -9943,6 +9988,24 @@
   },
   {
     "id": "POST * /admin/dam/collections",
+    "kind": "internal",
+    "reason": "Browser/session, installer or framework implementation interface; not a supported bearer integration operation. Actual middleware remains in the route inventory.",
+    "sources": [
+      "packages/Mothership/DAM/src/Http/Controllers/CollectionController.php"
+    ],
+    "reviewed": true
+  },
+  {
+    "id": "POST * /admin/dam/collections/selection/link",
+    "kind": "internal",
+    "reason": "Browser/session, installer or framework implementation interface; not a supported bearer integration operation. Actual middleware remains in the route inventory.",
+    "sources": [
+      "packages/Mothership/DAM/src/Http/Controllers/CollectionController.php"
+    ],
+    "reviewed": true
+  },
+  {
+    "id": "POST * /admin/dam/collections/selection/preview",
     "kind": "internal",
     "reason": "Browser/session, installer or framework implementation interface; not a supported bearer integration operation. Actual middleware remains in the route inventory.",
     "sources": [
@@ -10535,6 +10598,15 @@
     "reason": "Browser/session, installer or framework implementation interface; not a supported bearer integration operation. Actual middleware remains in the route inventory.",
     "sources": [
       "packages/Mothership/DAM/src/Http/Controllers/UploadRequestController.php"
+    ],
+    "reviewed": true
+  },
+  {
+    "id": "POST * /admin/dam/watermarks",
+    "kind": "internal",
+    "reason": "Browser/session, installer or framework implementation interface; not a supported bearer integration operation. Actual middleware remains in the route inventory.",
+    "sources": [
+      "packages/Mothership/DAM/src/Http/Controllers/Asset/WatermarkDownloadController.php"
     ],
     "reviewed": true
   },

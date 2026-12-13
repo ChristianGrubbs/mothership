@@ -326,6 +326,7 @@ class AssetController extends Controller
     {
         $original = $asset->files()
             ->where('role', AssetFile::ROLE_ORIGINAL)
+            ->where('is_current', true)
             ->with('fileObject')
             ->orderBy('sort')
             ->orderBy('id')
@@ -435,6 +436,13 @@ class AssetController extends Controller
             'tags'                        => $asset->tags()->orderBy('name')->get(['dam_tags.id', 'dam_tags.name'])->values()->all(),
             'properties'                  => $properties->values()->all(),
             'technical'                   => $technical,
+            'fileReference'               => $fileObject ? [
+                'asset_id'  => (int) $asset->id,
+                'file_id'   => (int) $original->id,
+                'file_name' => $asset->file_name,
+                'sha256'    => $fileObject->sha256,
+                'file_type' => $asset->file_type,
+            ] : null,
             'original'                    => $fileObject ? [
                 'sha256'    => $fileObject->sha256,
                 'size'      => $fileObject->size,
@@ -1367,6 +1375,7 @@ class AssetController extends Controller
             'asset'                 => tap($asset->append('display_name'), fn (Asset $shown) => $shown->setAttribute('adobe', AdobeFormats::present(extension: $shown->extension, mime: $shown->mime_type))),
             // The delete confirm names a stack's file count for the asset now on screen (G1-11).
             'stackFileCount'        => $stackFileCount,
+            'fileReference'         => $technicalInfo['fileReference'],
             'assetPath'             => $asset->getPathWithOutFileSystemRoot() ?? '',
             'directoryBreadcrumb'   => $showAncestors->map(fn ($d) => ['id' => $d->id, 'name' => $d->name])->values()->toArray(),
             'mediaUrl'              => $mediaUrl,

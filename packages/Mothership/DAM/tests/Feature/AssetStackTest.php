@@ -1,14 +1,21 @@
 <?php
 
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Storage;
+use Mothership\DAM\Mcp\LibraryOperations;
 use Mothership\DAM\Models\Asset;
 use Mothership\DAM\Models\AssetFile;
 use Mothership\DAM\Models\AssetVersion;
 use Mothership\DAM\Models\Directory;
 use Mothership\DAM\Models\Rendition;
+use Mothership\DAM\Services\AttachmentLedger;
 use Mothership\DAM\Services\DirectoryPermissionService;
 use Mothership\User\Models\Admin;
 use Mothership\User\Models\Role;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 beforeEach(function () {
     $this->loginAsAdmin();
@@ -30,6 +37,55 @@ $member = function (object $test, array $extra, bool $access) {
     $test->actingAs($admin, 'admin');
     app(DirectoryPermissionService::class)->flush();
 };
+
+it('downloads exactly the selected member, even when another member has the same name', function () use ($member) {
+    Storage::fake(Directory::getAssetDisk());
+    putAssetContent($this->asset, 'cover');
+    $ledger = app(AttachmentLedger::class);
+    $first = $ledger->attach($this->asset, UploadedFile::fake()->createWithContent('notes.txt', 'first'), 'alternate', 'notes.txt');
+    $second = $ledger->attach($this->asset, UploadedFile::fake()->createWithContent('notes.txt', 'second member'), 'alternate', 'notes.txt');
+    $files = collect($this->getJson(route('admin.dam.assets.files.index', $this->asset->id))->assertOk()->json('files'))->keyBy('id');
+
+    expect($files[$first->id]['sha256'])->toBe(hash('sha256', 'first'))
+        ->and($files[$second->id]['sha256'])->toBe(hash('sha256', 'second member'));
+    $url = $files[$second->id]['download_url'];
+    $response = $this->get($url)->assertOk()->assertDownload('notes.txt');
+    $bytes = $response->baseResponse instanceof BinaryFileResponse
+        ? file_get_contents($response->baseResponse->getFile()->getPathname())
+        : $response->streamedContent();
+    expect(strlen($bytes))->toBe(13)->and(hash('sha256', $bytes))->toBe($files[$second->id]['sha256']);
+    $this->get(route('admin.dam.file.asset-file', ['asset' => $this->asset->id, 'assetFile' => 999999999, 'download' => 1]))->assertNotFound();
+    $member($this, [], access: false);
+    $this->get($url)->assertNotFound();
+});
+
+it('pins Library references to the displayed cover and member and rejects a superseded revision', function () {
+    Storage::fake(Directory::getAssetDisk());
+    putAssetContent($this->asset, 'cover');
+    $actor = auth('admin')->user();
+    $ledger = app(AttachmentLedger::class);
+    $ledger->attach($this->asset, UploadedFile::fake()->createWithContent('notes.txt', 'first'), 'alternate', 'notes.txt');
+    $second = $ledger->attach($this->asset, UploadedFile::fake()->createWithContent('notes.txt', 'second member'), 'alternate', 'notes.txt');
+    $cover = $this->getJson(route('admin.dam.assets.show', $this->asset->id))->assertOk()->json('fileReference');
+    $files = collect($this->getJson(route('admin.dam.assets.files.index', $this->asset->id))->assertOk()->json('files'))->keyBy('id');
+    $selected = $files[$second->id];
+    $dir = sys_get_temp_dir().'/pinned-file-'.uniqid();
+    $fetch = fn ($assetId, $fileId) => app(LibraryOperations::class)->execute('fetch', [
+        'asset_id' => $assetId, 'file_id' => $fileId, 'dest_dir' => $dir,
+    ], $actor);
+
+    try {
+        $main = $fetch($cover['asset_id'], $cover['file_id']);
+        expect(hash_file('sha256', $main['path']))->toBe($cover['sha256'])->toBe(hash('sha256', 'cover'));
+        $second->attachment->update(['position' => 99]);
+        $copy = $fetch($selected['asset_id'], $selected['id']);
+        expect(hash_file('sha256', $copy['path']))->toBe($selected['sha256'])->toBe(hash('sha256', 'second member'));
+        $second->forceFill(['is_current' => false])->save();
+        expect(fn () => $fetch($selected['asset_id'], $selected['id']))->toThrow(NotFoundHttpException::class);
+    } finally {
+        File::deleteDirectory($dir);
+    }
+});
 
 it('sets a stack basis with a trimmed key, changes it, and clears both', function () {
     $this->putJson($this->stackUrl, ['basis' => 'campaign', 'key' => '  Fall 2026 enrollment  '])

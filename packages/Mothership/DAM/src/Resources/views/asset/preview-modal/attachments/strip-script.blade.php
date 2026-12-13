@@ -166,7 +166,10 @@
                 if (Array.isArray(files) && files.length > 1) this.previewVariants = files;
                 if (file.is_representative) {
                     if (! this.previewData.variantFileId) {
-                        if (this.stackInline) this.replaceMemberContext();
+                        if (this.stackInline) {
+                            this.replaceMemberContext();
+                            this.$emitter?.emit('dam:stack-file-shown', {assetId: Number(this.previewData.id), file: null});
+                        }
                         return true;
                     }
                     this.previewVariant = null;
@@ -227,6 +230,10 @@
                     file: this.previewVariant ? {
                         id: this.previewData.variantFileId, name: this.previewData.variantName, extension: this.previewData.extension, mime: this.previewData.mime_type, adobe: this.previewData.adobe || null,
                         assetId: this.previewData.variantAssetId, attachmentId: this.previewData.variantAttachmentId,
+                        fileName: this.previewVariant.file_name || this.previewData.variantName,
+                        downloadUrl: this.previewVariant.download_url || null,
+                        downloadThumb: this.previewData.downloadThumb,
+                        reference: this.previewData.fileReference,
                         type: this.previewData.file_type, size: this.previewData.fileSize,
                         width: this.previewData.variantWidth, height: this.previewData.variantHeight,
                     } : null,
@@ -281,7 +288,7 @@
                 const fromName = /\.[a-z0-9]{1,5}$/i.test(name) ? name.split('.').pop().toLowerCase() : '';
                 // The server names the type (`dng` for a RAW stored as TIFF); the guess below is for an older payload.
                 const extension = file.extension || (generic ? fromName : (known[mime] || subtype));
-                const type = mime.startsWith('image/') ? 'image' : mime.startsWith('video/') ? 'video' : mime.startsWith('audio/') ? 'audio' : 'document';
+                const type = mime.startsWith('image/') ? 'image' : (mime.startsWith('video/') || mime === 'application/mp4') ? 'video' : mime.startsWith('audio/') ? 'audio' : 'document';
                 // A still or a DNG shows its screen-sized copy (`preview_url`), never its original (PROD-03, PROD-13).
                 const browserImage = /^image\/(png|jpe?g|gif|webp|avif|svg\+xml|bmp)$/.test(mime) || !! file.preview_url;
                 const imageUrl = file.preview_url || file.url;
@@ -294,6 +301,10 @@
 
                 return {
                     variantFileId:   file.id,
+                    fileReference:   {
+                        asset_id: file.asset_id, file_id: file.id, file_name: file.file_name || name,
+                        sha256: file.sha256, file_type: type,
+                    },
                     // The file on show by its entry and slot: a capture-group companion is its own entry, and its main file
                     // needs no slot.
                     variantAssetId:      Number(file.asset_id || 0) || null,

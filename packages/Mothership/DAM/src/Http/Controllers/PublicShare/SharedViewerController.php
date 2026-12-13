@@ -41,6 +41,7 @@ use Mothership\DAM\Support\CollectionLog;
 use Mothership\DAM\Support\CoverArt;
 use Mothership\DAM\Support\DerivativeImages;
 use Mothership\DAM\Support\PreviewKinds;
+use Mothership\DAM\Support\StackFileThumbnail;
 use Mothership\DAM\Support\ZipEntryNames;
 use Symfony\Component\HttpFoundation\HeaderUtils;
 use Symfony\Component\HttpFoundation\Response;
@@ -442,10 +443,11 @@ class SharedViewerController extends Controller
             }
         }
 
-        $kind = $this->imageKind($object);
+        $still = $this->mainStill($asset, $object);
+        $kind = $still !== null ? 'raster' : $this->imageKind($object);
 
         if ($kind === 'raster') {
-            $extension = strtolower((string) $asset->extension);
+            $extension = $still ?? strtolower((string) $asset->extension);
 
             try {
                 // A share link keeps its own bounded copy (shareStill()), as its stacked files do, so a thumbnail an
@@ -539,13 +541,14 @@ class SharedViewerController extends Controller
         return Str::startsWith($mime, 'image/') ? 'raster' : null;
     }
 
-    /**
-     * The WebP derivative of a HEIC/HEIF blob (libvips only: GD cannot read it), or null for any other blob. Only a blob
-     * typed that way is staged for it.
-     */
-    private function heifDerivative(FileObject $object, string $destination, string $sourceExtension, int $maxSize)
+    /** Main stills that need a decoder. A stacked TIFF retains its separate thumbnail-only policy. */
+    private function mainStill(Asset $asset, FileObject $object): ?string
     {
-        return $this->sharedFilePreview->heifDerivative(object: $object, destination: $destination, sourceExtension: $sourceExtension, maxSize: $maxSize);
+        return match (StackFileThumbnail::kind($object->mime_type, $asset->file_name)) {
+            StackFileThumbnail::KIND_HEIF => 'heic',
+            StackFileThumbnail::KIND_TIFF => 'tif',
+            default                       => null,
+        };
     }
 
     /**
@@ -626,12 +629,11 @@ class SharedViewerController extends Controller
                 ->setCache(['private' => true, 'max_age' => 0, 'must_revalidate' => true]);
         }
 
-        // A browser cannot show a HEIC/HEIF, so the inline view (the shared viewer, a collection member) gets the bounded
-        // WebP copy; a download keeps the original. A decode failure falls through to the original, as before.
-        if ($disposition === 'inline' && preg_match('#^image/hei[cf]#i', (string) $object->mime_type) === 1) {
+        // The inline view gets a bounded WebP, while a download keeps the original.
+        // Preserve the existing typed HEIF fallback when the decoder is unavailable.
+        if ($disposition === 'inline' && ($extension = $this->mainStill($asset, $object)) !== null) {
             try {
-                $extension = strtolower((string) $asset->extension);
-                $derivative = $this->heifDerivative(
+                $derivative = $this->sharedFilePreview->decodedStill(
                     object: $object,
                     destination: $share !== null
                         ? DerivativeImages::shareStill((string) $object->sha256, 'preview-1920', $extension)
@@ -644,7 +646,10 @@ class SharedViewerController extends Controller
                     return $derivative;
                 }
             } catch (\Throwable $e) {
-                Log::warning('DAM share HEIF preview failed: '.$e->getMessage(), ['asset' => $asset->id]);
+                Log::warning('DAM share still preview failed: '.$e->getMessage(), ['asset' => $asset->id]);
+            }
+            if ($extension === 'tif' || ! AssetHelper::isInlineSafeMime($object->mime_type)) {
+                return $this->placeholderResponse($asset);
             }
         }
 

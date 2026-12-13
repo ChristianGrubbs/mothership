@@ -5506,6 +5506,38 @@
         "source": "packages/Mothership/DAM/src/Http/Controllers/UploadRequestController.php"
     },
     {
+        "id": "GET * /admin/dam/watermarks",
+        "method": "GET",
+        "domain": "*",
+        "uri": "/admin/dam/watermarks",
+        "name": "admin.dam.watermarks.options",
+        "action": "Mothership\\DAM\\Http\\Controllers\\Asset\\WatermarkDownloadController@options",
+        "middleware": [
+            "web",
+            "admin",
+            "dam"
+        ],
+        "wheres": {},
+        "source": "packages/Mothership/DAM/src/Http/Controllers/Asset/WatermarkDownloadController.php"
+    },
+    {
+        "id": "GET * /admin/dam/watermarks/{id}",
+        "method": "GET",
+        "domain": "*",
+        "uri": "/admin/dam/watermarks/{id}",
+        "name": "admin.dam.watermarks.show",
+        "action": "Mothership\\DAM\\Http\\Controllers\\Asset\\WatermarkDownloadController@show",
+        "middleware": [
+            "web",
+            "admin",
+            "dam"
+        ],
+        "wheres": {
+            "id": "[\\da-fA-F]{8}-[\\da-fA-F]{4}-[\\da-fA-F]{4}-[\\da-fA-F]{4}-[\\da-fA-F]{12}"
+        },
+        "source": "packages/Mothership/DAM/src/Http/Controllers/Asset/WatermarkDownloadController.php"
+    },
+    {
         "id": "GET * /admin/dashboard",
         "method": "GET",
         "domain": "*",
@@ -14037,6 +14069,38 @@
         "source": "packages/Mothership/DAM/src/Http/Controllers/UploadRequestController.php"
     },
     {
+        "id": "HEAD * /admin/dam/watermarks",
+        "method": "HEAD",
+        "domain": "*",
+        "uri": "/admin/dam/watermarks",
+        "name": "admin.dam.watermarks.options",
+        "action": "Mothership\\DAM\\Http\\Controllers\\Asset\\WatermarkDownloadController@options",
+        "middleware": [
+            "web",
+            "admin",
+            "dam"
+        ],
+        "wheres": {},
+        "source": "packages/Mothership/DAM/src/Http/Controllers/Asset/WatermarkDownloadController.php"
+    },
+    {
+        "id": "HEAD * /admin/dam/watermarks/{id}",
+        "method": "HEAD",
+        "domain": "*",
+        "uri": "/admin/dam/watermarks/{id}",
+        "name": "admin.dam.watermarks.show",
+        "action": "Mothership\\DAM\\Http\\Controllers\\Asset\\WatermarkDownloadController@show",
+        "middleware": [
+            "web",
+            "admin",
+            "dam"
+        ],
+        "wheres": {
+            "id": "[\\da-fA-F]{8}-[\\da-fA-F]{4}-[\\da-fA-F]{4}-[\\da-fA-F]{4}-[\\da-fA-F]{12}"
+        },
+        "source": "packages/Mothership/DAM/src/Http/Controllers/Asset/WatermarkDownloadController.php"
+    },
+    {
         "id": "HEAD * /admin/dashboard",
         "method": "HEAD",
         "domain": "*",
@@ -21137,6 +21201,23 @@
         "source": "packages/Mothership/DAM/src/Http/Controllers/Asset/AssetVectorizationController.php"
     },
     {
+        "id": "POST * /admin/dam/assets/{asset}/approve",
+        "method": "POST",
+        "domain": "*",
+        "uri": "/admin/dam/assets/{asset}/approve",
+        "name": "admin.dam.assets.approve",
+        "action": "Mothership\\DAM\\Http\\Controllers\\Asset\\AssetAvailabilityController@approve",
+        "middleware": [
+            "web",
+            "admin",
+            "dam"
+        ],
+        "wheres": {
+            "asset": "[0-9]+"
+        },
+        "source": "packages/Mothership/DAM/src/Http/Controllers/Asset/AssetAvailabilityController.php"
+    },
+    {
         "id": "POST * /admin/dam/assets/{asset}/attachments/{attachment}/promote",
         "method": "POST",
         "domain": "*",
@@ -21565,6 +21646,36 @@
         "uri": "/admin/dam/collections",
         "name": "admin.dam.collections.store",
         "action": "Mothership\\DAM\\Http\\Controllers\\CollectionController@store",
+        "middleware": [
+            "web",
+            "admin",
+            "dam"
+        ],
+        "wheres": {},
+        "source": "packages/Mothership/DAM/src/Http/Controllers/CollectionController.php"
+    },
+    {
+        "id": "POST * /admin/dam/collections/selection/link",
+        "method": "POST",
+        "domain": "*",
+        "uri": "/admin/dam/collections/selection/link",
+        "name": "admin.dam.collections.selection.link",
+        "action": "Mothership\\DAM\\Http\\Controllers\\CollectionController@shareSelection",
+        "middleware": [
+            "web",
+            "admin",
+            "dam"
+        ],
+        "wheres": {},
+        "source": "packages/Mothership/DAM/src/Http/Controllers/CollectionController.php"
+    },
+    {
+        "id": "POST * /admin/dam/collections/selection/preview",
+        "method": "POST",
+        "domain": "*",
+        "uri": "/admin/dam/collections/selection/preview",
+        "name": "admin.dam.collections.selection.preview",
+        "action": "Mothership\\DAM\\Http\\Controllers\\CollectionController@previewSelection",
         "middleware": [
             "web",
             "admin",
@@ -22596,6 +22707,21 @@
             "id": "[0-9]+"
         },
         "source": "packages/Mothership/DAM/src/Http/Controllers/UploadRequestController.php"
+    },
+    {
+        "id": "POST * /admin/dam/watermarks",
+        "method": "POST",
+        "domain": "*",
+        "uri": "/admin/dam/watermarks",
+        "name": "admin.dam.watermarks.store",
+        "action": "Mothership\\DAM\\Http\\Controllers\\Asset\\WatermarkDownloadController@store",
+        "middleware": [
+            "web",
+            "admin",
+            "dam"
+        ],
+        "wheres": {},
+        "source": "packages/Mothership/DAM/src/Http/Controllers/Asset/WatermarkDownloadController.php"
     },
     {
         "id": "POST * /admin/data-transfer/exports/create",

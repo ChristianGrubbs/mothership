@@ -121,6 +121,36 @@ it('answers a member\'s request for a draft asset exactly as for a missing one, 
     $this->getJson(route('admin.dam.assets.show', $draft->id))->assertOk();
 });
 
+it('withholds approval for another owner and refreshes the badge after approving an owned draft', function () {
+    DB::table('dam_role_settings')->insert(['role_id' => $this->editor->role_id, 'delete_own_only' => true]);
+    $mine = ($this->filed)(['availability' => Asset::AVAILABILITY_DRAFT, 'created_by' => $this->editor->id]);
+    $other = ($this->filed)(['availability' => Asset::AVAILABILITY_DRAFT, 'created_by' => $this->member->id]);
+    $hidden = Asset::factory()->create(['availability' => Asset::AVAILABILITY_DRAFT]);
+    $this->actingAs($this->editor, 'admin');
+    $list = fn () => collect($this->getJson(route('admin.dam.explorer.index', ['directory_id' => $this->folder->id]))->assertOk()->json('assets'))->keyBy('id');
+    $before = $list();
+    expect($before[$mine->id]['can_approve'])->toBeTrue()->and($before[$other->id]['can_approve'])->toBeFalse();
+    $this->postJson(route('admin.dam.assets.approve', $hidden->id))->assertNotFound();
+    $this->postJson(route('admin.dam.assets.approve', $other->id))->assertForbidden();
+    $this->postJson(route('admin.dam.assets.approve', $mine->id))->assertOk();
+    $after = $list();
+    expect($after[$mine->id]['unavailable_label'])->toBeNull()->and($after[$other->id]['availability'])->toBe(Asset::AVAILABILITY_DRAFT);
+});
+
+it('approves only a visible draft once and keeps both bounds even with stale client dates', function (int $offset, string $badge) {
+    $asset = ($this->filed)(['availability' => Asset::AVAILABILITY_DRAFT, 'available_from' => now()->addDays($offset), 'available_until' => now()->addDays($offset + 1)]);
+    $url = route('admin.dam.assets.approve', $asset->id);
+    $this->actingAs($this->member, 'admin')->postJson($url)->assertForbidden();
+    $this->actingAs($this->editor, 'admin')->postJson($url, ['available_from' => null, 'available_until' => null])
+        ->assertOk()->assertJsonPath('availability.unavailable', $badge);
+    expect(Asset::availabilityOf($asset->fresh()))->toEqual(array_replace(Asset::availabilityOf($asset), ['availability' => Asset::AVAILABILITY_AVAILABLE]));
+    foreach ([Asset::AVAILABILITY_AVAILABLE, Asset::AVAILABILITY_ARCHIVED, Asset::AVAILABILITY_PENDING_REVIEW] as $state) {
+        $asset->update(['availability' => $state]);
+        $this->postJson($url)->assertStatus(409);
+        expect($asset->fresh()->availability)->toBe($state);
+    }
+})->with([[1, 'scheduled'], [-2, 'expired']]);
+
 it('lets an editor set the state and window from the panel, records it in History, and refuses a member or a bad window', function () {
     config(['app.debug' => false]);
     $asset = ($this->filed)();

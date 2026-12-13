@@ -16,6 +16,7 @@ use Mothership\DAM\Services\Access\AccessListService;
 use Mothership\DAM\Services\Access\AssetAccessDecision;
 use Mothership\DAM\Services\Collections\CollectionPresenter;
 use Mothership\DAM\Services\Collections\CollectionService;
+use Mothership\DAM\Services\Collections\SelectionLink;
 use Mothership\DAM\Services\Share\ShareAccessOptions;
 use Mothership\DAM\Support\CollectionLog;
 use Mothership\User\Models\Admin;
@@ -62,6 +63,40 @@ class CollectionController extends Controller
         $request->validate(['q' => 'nullable|string|max:255']);
 
         return response()->json(app(AccessListService::class)->principals(query: $request->input('q')));
+    }
+
+    private function selectionActor(): Admin
+    {
+        $actor = $this->actor();
+        abort_unless($actor->status && bouncer()->hasPermission('dam.collections.create')
+            && bouncer()->hasPermission('dam.collections.update'), 403);
+
+        return $actor;
+    }
+
+    public function previewSelection(Request $request, SelectionLink $links): JsonResponse
+    {
+        $actor = $this->selectionActor();
+        $data = $request->validate([
+            'asset_ids'   => 'required|array|list|min:2|max:'.CollectionService::MAX_MEMBERS_PER_REQUEST,
+            'asset_ids.*' => 'required|integer|min:1|distinct',
+        ]);
+
+        return response()->json($links->preview(actor: $actor, ids: array_map('intval', $data['asset_ids'])));
+    }
+
+    public function shareSelection(Request $request, SelectionLink $links): JsonResponse
+    {
+        $actor = $this->selectionActor();
+        $request->validate([
+            'review_id'      => 'required|uuid',
+            'allow_download' => 'required|boolean',
+            'skip_excluded'  => 'required|boolean',
+        ]);
+        $share = $links->publish(actor: $actor, reviewId: $request->input('review_id'),
+            allowDownload: $request->boolean('allow_download'), skipExcluded: $request->boolean('skip_excluded'));
+
+        return response()->json(['link' => $this->presenter->link(share: $share, actor: $actor, api: false)], 201);
     }
 
     public function store(Request $request): JsonResponse

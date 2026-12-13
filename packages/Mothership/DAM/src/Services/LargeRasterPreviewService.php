@@ -70,8 +70,8 @@ class LargeRasterPreviewService
 
             $sourceInfo = @getimagesize($inputPath);
             $sourceMime = $sourceInfo['mime'] ?? match (@file_get_contents($inputPath, false, null, 0, 4)) {
-                "II\x2B\x00", "MM\x00\x2B" => 'image/tiff',
-                default                    => null,
+                "II\x2A\x00", "MM\x00\x2A", "II\x2B\x00", "MM\x00\x2B" => 'image/tiff',
+                default                                                => null,
             };
             if (! in_array($sourceMime, self::SOURCE_MIMES, true)) {
                 return false;
@@ -107,7 +107,7 @@ class LargeRasterPreviewService
                 'target_size' => $maxSize,
             ]);
             $result = Process::timeout(120)->run($command);
-            if (! $result->successful() || ! is_file($outputPath)) {
+            if (! $result->successful() || ! is_file($outputPath) || stripos($result->errorOutput(), 'error in tile') !== false) {
                 throw new RuntimeException('libvips could not generate the large raster derivative.');
             }
 

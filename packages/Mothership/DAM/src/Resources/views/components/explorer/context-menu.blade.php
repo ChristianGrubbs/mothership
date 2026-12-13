@@ -5,6 +5,7 @@
     <div
         class="fixed bg-white dark:bg-cherry-800 border border-gray-200 dark:border-cherry-600 rounded-lg shadow-2xl py-1 min-w-[185px] max-w-[min(20rem,calc(100vw-1rem))] z-[10002]"
         role="menu"
+        data-dam-explorer-menu
         @keydown="onKeydown"
         :style="{ top: finalTop + 'px', left: finalLeft + 'px', visibility: ready ? 'visible' : 'hidden' }"
     >
@@ -158,6 +159,11 @@
             </button>
             @endif
             @if (bouncer()->hasPermission('dam.asset.edit'))
+            @if (bouncer()->hasPermission('dam.asset.update'))
+            <button role="menuitem" v-if="item.can_approve && item.availability === 'draft' && !multiSelected" class="flex items-center gap-2 w-full text-left px-4 py-1.5 text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-cherry-700" data-dam-approve-draft @click="approveDraft">
+                @lang('dam::app.admin.explorer.context.approve-draft')
+            </button>
+            @endif
             <button role="menuitem" class="flex items-center gap-2 w-full text-left px-4 py-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-600 text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-cherry-700" @click="edit">
                 <i class="icon-edit text-sm text-zinc-600 dark:text-white" aria-hidden="true"></i>
                 @lang('dam::app.admin.dam.index.directory.actions.edit')
@@ -195,6 +201,12 @@
             <button role="menuitem" class="flex items-center gap-2 w-full text-left px-4 py-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-600 text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-cherry-700" @click="download">
                 <i class="icon-import text-sm text-zinc-600 dark:text-white" aria-hidden="true"></i>
                 @lang('dam::app.admin.dam.index.directory.actions.download')
+            </button>
+            @endif
+            @if (bouncer()->hasPermission('dam.collections.create') && bouncer()->hasPermission('dam.collections.update'))
+            <button role="menuitem" v-if="multiSelected && selection.ids.every(entry => entry.type === 'asset')" class="flex items-center gap-2 w-full text-left px-4 py-1.5 text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-cherry-700" data-dam-share-selection @click="shareSelection">
+                <i class="icon-dam-link text-sm text-zinc-600 dark:text-white" aria-hidden="true"></i>
+                @lang('dam::app.admin.explorer.context.share-selection')
             </button>
             @endif
             {{-- New in sharing slice 3: a file has a Share dialog of its own, gated like the folder entry.
@@ -252,7 +264,7 @@
 app.component('v-dam-explorer-ctx', {
     template: '#v-dam-explorer-ctx-template',
     emits: ['close','navigate','bookmark','refresh'],
-    props: { x: Number, y: Number, item: Object, itemType: String, tabId: { type: String, required: true }, clipboard: { type: Object, default: null }, selection: { type: Object, default: null } },
+    props: { x: Number, y: Number, item: Object, itemType: String, tabId: { type: String, required: true }, clipboard: { type: Object, default: null }, selection: { type: Object, default: null }, assets: { type: Array, default: () => [] } },
 
     data() {
         // The control that had focus when the menu opened (the card's ⋮ button): Escape and Tab hand focus back to it.
@@ -260,7 +272,7 @@ app.component('v-dam-explorer-ctx', {
     },
 
     computed: {
-        // The menu below acts on the one right-clicked file even when it sits inside a larger selection.
+        // Selection actions are offered only when the right-clicked file is part of that selection.
         selectedCount() { return (this.selection?.ids ?? []).length; },
         multiSelected() {
             return this.selectedCount > 1 && (this.selection.ids).some(i => i.type === 'asset' && Number(i.id) === Number(this.item?.id));
@@ -314,7 +326,9 @@ app.component('v-dam-explorer-ctx', {
         focusItem(index) {
             const items = this.items();
             if (! items.length) return;
-            items[(index + items.length) % items.length].focus({ preventScroll: true });
+            const target = items[(index + items.length) % items.length];
+            target.focus({ preventScroll: true });
+            target.scrollIntoView({ block: 'nearest' });
         },
         // Menu keyboard pattern: arrows rove through the items, Home/End jump, Escape closes and returns focus to the trigger, Tab closes.
         onKeydown(event) {
@@ -422,6 +436,29 @@ app.component('v-dam-explorer-ctx', {
         share()       { this.close(); this.$emitter.emit('open-share-modal', { targetType:'directory', targetId: this.item.id }); },
         requestUploads() { this.close(); this.$emitter.emit('open-upload-request-modal', { directoryId: this.item.id, directoryName: this.item.name }); },
         shareAsset()  { this.close(); this.$emitter.emit('open-share-modal', { targetType:'asset', targetId: this.item.id }); },
+        shareSelection() {
+            const ids = this.selection.ids.map(entry => Number(entry.id));
+            this.close();
+            const names = Object.fromEntries(this.assets.map(asset => [asset.id, asset.display_name || asset.file_name]));
+            this.$emitter.emit('dam:share-selection', { ids, names, opener: this.opener });
+        },
+        approveDraft() {
+            const url = `{{ route('admin.dam.assets.approve', ':id') }}`.replace(':id', this.item.id);
+            this.close();
+            this.$emitter.emit('open-confirm-modal', {
+                message: @js(trans('dam::app.admin.explorer.context.approve-confirm')),
+                agree: async () => {
+                    try {
+                        const { data } = await this.$axios.post(url);
+                        this.$emitter.emit('add-flash', { type: 'success', message: data.message });
+                    } catch (error) {
+                        this.$emitter.emit('add-flash', { type: 'error', message: error.response?.data?.message || @js(trans('dam::app.admin.dam.index.directory.something-wrong')) });
+                    } finally {
+                        this.ctxRefresh();
+                    }
+                },
+            });
+        },
         /** Backfill 3D thumbnails for the folder this menu was opened on (ADR 0006). */
         generateModelThumbnails() {
             this.close();

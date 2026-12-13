@@ -180,6 +180,7 @@
                 type="button"
                 class="secondary-button min-h-11 min-w-11 shrink-0"
                 data-dam-tabletop-copy-asset-info
+                :disabled="! previewData.fileReference?.file_id || ! previewData.fileReference?.sha256 || isLoading"
                 aria-label="{{ trans('dam::app.admin.dam.asset.edit.preview-modal.copy-asset-info') }}"
                 title="{{ trans('dam::app.admin.dam.asset.edit.preview-modal.copy-asset-info') }}"
                 v-on:click="copyAssetInfo()"

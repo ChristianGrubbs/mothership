@@ -116,7 +116,7 @@
                     <h1 class="sr-only">{{ ($label ?? '') !== '' ? $label : ($title ?? config('documentation.name')) }}</h1>
                     {!! view_render_event('mothership.admin.layouts.tabs.before') !!}
 
-                    <div class="flex flex-wrap justify-between gap-2 items-center">
+                    <div class="flex flex-wrap justify-between gap-2 items-center" data-dam-detail-header data-fold-split>
                         <div class="flex min-w-0">
 
                             <div class="flex items-center gap-2 flex-wrap min-w-0 max-w-full">
@@ -139,7 +139,7 @@
                         </div>
 
                         {{-- On a phone (below 525px) or a screen 480px tall or less, the less used actions fold behind "More", so the preview starts higher. --}}
-                        <div class="flex flex-wrap gap-2 items-center">
+                        <div class="flex flex-wrap gap-2 items-center" data-dam-detail-actions>
                             {{ $buttonOne }}
                             <v-dam-more-actions
                                 label="@lang('dam::app.admin.dam.asset.edit.button.more-actions')"

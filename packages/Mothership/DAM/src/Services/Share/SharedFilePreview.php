@@ -17,10 +17,12 @@ use Mothership\DAM\Models\Share;
 use Mothership\DAM\Services\ContentStore;
 use Mothership\DAM\Services\DngPreviewService;
 use Mothership\DAM\Services\HeifPreviewService;
+use Mothership\DAM\Services\LargeRasterPreviewService;
 use Mothership\DAM\Services\ModelFileThumbnailService;
 use Mothership\DAM\Support\AdobeFormats;
 use Mothership\DAM\Support\DerivativeImages;
 use Mothership\DAM\Support\PdfPoster;
+use Mothership\DAM\Support\PreviewKinds;
 use Mothership\DAM\Support\StackFileThumbnail;
 use Symfony\Component\HttpFoundation\HeaderUtils;
 use Symfony\Component\HttpFoundation\Response;
@@ -57,6 +59,7 @@ final class SharedFilePreview
         $still = StackFileThumbnail::kindOf($file, $asset);
 
         return match (true) {
+            $still === PreviewKinds::FIGCRAFT                                                                 => 'other',
             $still === StackFileThumbnail::KIND_MODEL                                                         => 'model',
             $still !== null && $still !== StackFileThumbnail::KIND_PDF, $mime === 'image/svg+xml'             => 'image',
             str_starts_with($mime, 'video/')                                                                  => 'video',
@@ -108,6 +111,7 @@ final class SharedFilePreview
             }
 
             $path = match (true) {
+                $still === PreviewKinds::FIGCRAFT                                                                       => null,
                 $still === StackFileThumbnail::KIND_DNG                                                                 => $this->dngPreviewService->ensureForObject(object: $object, thumbnail: true, budgetSeconds: 10),
                 $still === StackFileThumbnail::KIND_MODEL                                                               => ModelFileThumbnailService::path((string) $object->sha256, (int) $file->dam_asset_id),
                 in_array($still, [StackFileThumbnail::KIND_IMAGE, StackFileThumbnail::KIND_TIFF], true)                 => $this->libraryPicture((string) $object->sha256),
@@ -166,7 +170,7 @@ final class SharedFilePreview
             return $this->storedFile($destination);
         }
 
-        if ($made = $this->heifDerivative(object: $object, destination: $destination, sourceExtension: $sourceExtension, maxSize: $maxSize)) {
+        if ($made = $this->decodedStill(object: $object, destination: $destination, sourceExtension: $sourceExtension, maxSize: $maxSize)) {
             return $made;
         }
 
@@ -186,17 +190,25 @@ final class SharedFilePreview
         return response($imageData, 200)->header('Content-Type', DerivativeImages::contentType($sourceExtension));
     }
 
-    /** The WebP derivative of a HEIC/HEIF blob (libvips only: GD cannot read it), or null for any other blob (moved). */
-    public function heifDerivative(FileObject $object, string $destination, string $sourceExtension, int $maxSize): ?Response
+    /** WebP for a HEIF or a main TIFF. Stack TIFFs only use an existing picture in thumbnail(). */
+    public function decodedStill(FileObject $object, string $destination, string $sourceExtension, int $maxSize): ?Response
     {
-        if (preg_match('#^image/hei[cf]#i', (string) $object->mime_type) !== 1) {
+        $kind = StackFileThumbnail::kind($object->mime_type, 'file.'.$sourceExtension);
+        if (! in_array($kind, [StackFileThumbnail::KIND_HEIF, StackFileThumbnail::KIND_TIFF], true)) {
             return null;
+        }
+
+        if (Storage::disk(Directory::getAssetDisk())->exists($destination)) {
+            return $this->storedFile($destination, 'image/webp');
         }
 
         $local = $this->contentStore->localPath($object, $sourceExtension);
 
         try {
-            $made = $this->heifPreviewService->generateIfHeif(
+            $made = $kind === StackFileThumbnail::KIND_TIFF ? app(LargeRasterPreviewService::class)->generateIfNeeded(
+                disk: Directory::getAssetDisk(), sourcePath: (string) $object->path,
+                destinationPath: $destination, maxSize: $maxSize, localSource: $local->path,
+            ) : $this->heifPreviewService->generateIfHeif(
                 disk: Directory::getAssetDisk(),
                 localSource: $local->path,
                 destinationPath: $destination,

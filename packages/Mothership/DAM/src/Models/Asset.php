@@ -26,6 +26,7 @@ use Mothership\DAM\Services\Organization\AssetOrientation;
 use Mothership\DAM\Services\PanoramaClassifier;
 use Mothership\DAM\Support\BidiControls;
 use Mothership\DAM\Support\FilenameStem;
+use Mothership\DAM\Support\PreviewKinds;
 use Mothership\DAM\Support\StackFileThumbnail;
 use Mothership\HistoryControl\Contracts\HistoryAuditable;
 use Mothership\HistoryControl\Traits\HistoryTrait;
@@ -801,6 +802,14 @@ class Asset extends Model implements AssetContract, HistoryAuditable
         $mime = strtolower(trim(explode(';', (string) ($original?->fileObject?->mime_type ?: $this->mime_type))[0]));
 
         $kind = StackFileThumbnail::kind($mime, $this->file_name);
+        if ($kind === PreviewKinds::FIGCRAFT && $original && $this->assetFileExists($original)) {
+            return [
+                'url'                     => route('admin.dam.file.preview', ['path' => urlencode((string) $this->path), 'size' => 1920]),
+                'mime'                    => 'image/svg+xml', 'kind' => 'image', 'label' => trans('dam::figcraft.title'),
+                'server_direct_candidate' => false, 'original_url' => null, 'is_proxy' => false,
+            ];
+        }
+
         if (! in_array($kind, [StackFileThumbnail::KIND_HEIF, StackFileThumbnail::KIND_TIFF], true) || $original === null || ! $this->assetFileExists($original)) {
             return null;
         }

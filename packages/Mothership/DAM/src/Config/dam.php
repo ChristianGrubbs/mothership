@@ -28,7 +28,8 @@ return [
 
     'library_log_enabled' => env('MOTHERSHIP_LIBRARY_LOG_ENABLED', false),
 
-    'access_logging' => env('DAM_ACCESS_LOGGING', false),
+    'access_logging'   => env('DAM_ACCESS_LOGGING', false),
+    'figcraft_logging' => env('DAM_FIGCRAFT_LOGGING', false),
 
     // P2 S4: trash, restore and purge decisions to storage/logs/dam-trash.jsonl (ids and counts only).
     'trash_logging' => env('DAM_TRASH_LOGGING', false),

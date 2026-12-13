@@ -1,0 +1,159 @@
+
+    <div
+        class="fixed bg-white dark:bg-cherry-800 border border-gray-200 dark:border-cherry-600 rounded-lg shadow-2xl py-1 min-w-[185px] max-w-[min(20rem,calc(100vw-1rem))] z-[10002]"
+        role="menu"
+        data-dam-explorer-menu
+        @keydown="onKeydown"
+        :style="{ top: finalTop + 'px', left: finalLeft + 'px', visibility: ready ? 'visible' : 'hidden' }"
+    >
+        <template v-if="itemType === 'directory'">
+
+            <button role="menuitem" class="flex items-center gap-2 w-full text-left px-4 py-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-600 text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-cherry-700" @click="doNavigate">
+                <i class="icon-dam-folder text-sm text-zinc-600 dark:text-white" aria-hidden="true"></i>
+                Open            </button>
+
+            <template v-if="item && item.can_access">
+                <div class="border-t border-gray-100 dark:border-cherry-700 my-1"></div>
+                                <button role="menuitem" class="flex items-center gap-2 w-full text-left px-4 py-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-600 text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-cherry-700" @click="uploadHere">
+                    <i class="icon-dam-upload text-sm text-zinc-600 dark:text-white" aria-hidden="true"></i>
+                    Upload Files                </button>
+                                                <button role="menuitem" class="flex items-center gap-2 w-full text-left px-4 py-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-600 text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-cherry-700" @click="folderUploadHere">
+                    <i class="icon-dam-add-folder text-sm text-zinc-600 dark:text-white" aria-hidden="true"></i>
+                    Upload Folder                </button>
+                                                <button role="menuitem" class="flex items-center gap-2 w-full text-left px-4 py-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-600 text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-cherry-700" data-dam-new-from-template @click="newFromTemplate">
+                    <i class="icon-dam-preview text-sm text-zinc-600 dark:text-white" aria-hidden="true"></i>
+                    New from template                </button>
+                                                <button role="menuitem" class="flex items-center gap-2 w-full text-left px-4 py-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-600 text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-cherry-700" @click="createHere">
+                    <i class="icon-dam-add-folder text-sm text-zinc-600 dark:text-white" aria-hidden="true"></i>
+                    Add Directory                </button>
+                                                <button role="menuitem" class="flex items-center gap-2 w-full text-left px-4 py-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-600 text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-cherry-700" @click="renameDir">
+                    <i class="icon-dam-rename text-sm text-zinc-600 dark:text-white" aria-hidden="true"></i>
+                    Rename                </button>
+                                                <button role="menuitem" class="flex items-center gap-2 w-full text-left px-4 py-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-600 text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-cherry-700" @click="copyStructure">
+                    <i class="icon-dam-directory text-sm text-zinc-600 dark:text-white" aria-hidden="true"></i>
+                    Copy Directory Structure                </button>
+                                                <button role="menuitem" class="flex items-center gap-2 w-full text-left px-4 py-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-600 text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-cherry-700" @click="generateModelThumbnails">
+                    <i class="icon-dam-preview text-sm text-zinc-600 dark:text-white" aria-hidden="true"></i>
+                    Generate missing 3D thumbnails
+                </button>
+                                                <button role="menuitem" class="flex items-center gap-2 w-full text-left px-4 py-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-600 text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-cherry-700" @click="downloadZip">
+                    <i class="icon-dam-zip text-sm text-zinc-600 dark:text-white" aria-hidden="true"></i>
+                    Download Zip                </button>
+                                                <button role="menuitem" class="flex items-center gap-2 w-full text-left px-4 py-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-600 text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-cherry-700" @click="share">
+                    <i class="icon-dam-link text-sm text-zinc-600 dark:text-white" aria-hidden="true"></i>
+                    Share Directory                </button>
+                                                <button role="menuitem" class="flex items-center gap-2 w-full text-left px-4 py-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-600 text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-cherry-700" data-dam-request-uploads @click="requestUploads">
+                    <i class="icon-import text-sm text-zinc-600 dark:text-white" aria-hidden="true"></i>
+                    Request uploads…                </button>
+                                <button role="menuitem" class="flex items-center gap-2 w-full text-left px-4 py-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-600 text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-cherry-700" @click="doCopy">
+                    <i class="icon-copy text-sm text-zinc-600 dark:text-white" aria-hidden="true"></i>
+                    Copy                </button>
+                                <div class="border-t border-gray-100 dark:border-cherry-700 my-1"></div>
+                <button role="menuitem" class="flex items-center gap-2 w-full text-left px-4 py-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-600 text-sm text-zinc-600 dark:text-white transition-colors hover:bg-red-600 hover:text-white" @click="delDir">
+                    <i class="icon-dam-delete text-sm" aria-hidden="true"></i>
+                    Delete                </button>
+                            </template>
+            <template v-else>
+
+                <div class="border-t border-gray-100 dark:border-cherry-700 my-1"></div>
+                <p class="px-4 py-1.5 text-xs text-gray-400 dark:text-slate-500 italic select-none">
+                    View only. Open a subfolder you have access to.                </p>
+            </template>
+        </template>
+
+        <template v-else-if="itemType === 'space'">
+            <template v-if="item && item.can_access">
+                                <button role="menuitem" class="flex items-center gap-2 w-full text-left px-4 py-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-600 text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-cherry-700" @click="uploadHere">
+                    <i class="icon-dam-upload text-sm text-zinc-600 dark:text-white" aria-hidden="true"></i>
+                    Upload Files                </button>
+                                                <button role="menuitem" class="flex items-center gap-2 w-full text-left px-4 py-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-600 text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-cherry-700" @click="folderUploadHere">
+                    <i class="icon-dam-add-folder text-sm text-zinc-600 dark:text-white" aria-hidden="true"></i>
+                    Upload Folder                </button>
+                                                <button role="menuitem" class="flex items-center gap-2 w-full text-left px-4 py-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-600 text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-cherry-700" data-dam-new-from-template @click="newFromTemplate">
+                    <i class="icon-dam-preview text-sm text-zinc-600 dark:text-white" aria-hidden="true"></i>
+                    New from template                </button>
+                                                <button role="menuitem" class="flex items-center gap-2 w-full text-left px-4 py-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-600 text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-cherry-700" @click="createHere">
+                    <i class="icon-dam-add-folder text-sm text-zinc-600 dark:text-white" aria-hidden="true"></i>
+                    Add Directory                </button>
+                                                <button role="menuitem" class="flex items-center gap-2 w-full text-left px-4 py-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-600 text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-cherry-700" @click="generateModelThumbnailsHere">
+                    <i class="icon-dam-preview text-sm text-zinc-600 dark:text-white" aria-hidden="true"></i>
+                    Generate missing 3D thumbnails
+                </button>
+                                <template v-if="clipboard">
+                    <div class="border-t border-gray-100 dark:border-cherry-700 my-1"></div>
+                    <button role="menuitem" class="flex items-center gap-2 w-full text-left px-4 py-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-600 text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-cherry-700" @click="doPaste">
+                        <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-zinc-600 dark:text-white shrink-0"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><rect x="8" y="2" width="8" height="4" rx="1" ry="1"></rect></svg>
+                        Paste                    </button>
+                </template>
+            </template>
+            <template v-else>
+
+                <p class="px-4 py-1.5 text-xs text-gray-400 dark:text-slate-500 italic select-none">
+                    View only. Open a subfolder you have access to.                </p>
+            </template>
+        </template>
+
+        <template v-else-if="itemType === 'asset'">
+            <p v-if="multiSelected" class="px-4 py-1.5 text-xs font-semibold text-primary-700 dark:text-primary-300 border-b border-gray-100 dark:border-cherry-700 mb-1" data-ctx-selection-note>
+                {{ ":count selected. Choose a selection action to include them all.".split('|').at(selectedCount === 1 ? 0 : -1).replace(':count', selectedCount) }}
+            </p>
+                        <button role="menuitem" class="flex items-center gap-2 w-full text-left px-4 py-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-600 text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-cherry-700" @click="preview">
+                <i class="icon-dam-preview text-sm text-zinc-600 dark:text-white" aria-hidden="true"></i>
+                <template v-if="Number(item.attachment_count || 0) > 1">Open main file</template>
+                <template v-else>Preview</template>
+            </button>
+                                                <button role="menuitem" v-if="item.can_approve && item.availability === 'draft' && !multiSelected" class="flex items-center gap-2 w-full text-left px-4 py-1.5 text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-cherry-700" data-dam-approve-draft @click="approveDraft">
+                Approve draft            </button>
+                        <button role="menuitem" class="flex items-center gap-2 w-full text-left px-4 py-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-600 text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-cherry-700" @click="edit">
+                <i class="icon-edit text-sm text-zinc-600 dark:text-white" aria-hidden="true"></i>
+                Edit            </button>
+
+            <button v-if="Number(item.attachment_count || 0) > 1" role="menuitem" class="flex items-center gap-2 w-full text-left px-4 py-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-600 text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-cherry-700" data-dam-ctx-add-to-stack @click="addToStack">
+                <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" class="text-zinc-600 dark:text-white shrink-0"><rect x="8" y="3" width="13" height="13" rx="2"></rect><path d="M16 21H5a2 2 0 0 1-2-2V8"></path></svg>
+                Add selected files to this stack            </button>
+
+            <button v-if="canCreateStack" role="menuitem" class="flex items-center gap-2 w-full text-left px-4 py-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-600 text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-cherry-700" data-dam-ctx-create-stack @click="createStack">
+                <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" class="text-zinc-600 dark:text-white shrink-0"><rect x="8" y="3" width="13" height="13" rx="2"></rect><path d="M16 21H5a2 2 0 0 1-2-2V8"></path></svg>
+                Create stack            </button>
+                                    <button role="menuitem" class="flex items-center gap-2 w-full text-left px-4 py-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-600 text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-cherry-700" @click="renameAsset">
+                <i class="icon-dam-rename text-sm text-zinc-600 dark:text-white" aria-hidden="true"></i>
+                Rename            </button>
+                        <button role="menuitem" class="flex items-center gap-2 w-full text-left px-4 py-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-600 text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-cherry-700" @click="doCopy">
+                <i class="icon-copy text-sm text-zinc-600 dark:text-white" aria-hidden="true"></i>
+                Copy            </button>
+                                    <button role="menuitem" class="flex items-center gap-2 w-full text-left px-4 py-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-600 text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-cherry-700" @click="download">
+                <i class="icon-import text-sm text-zinc-600 dark:text-white" aria-hidden="true"></i>
+                Download            </button>
+                                    <button role="menuitem" v-if="multiSelected && selection.ids.every(entry => entry.type === 'asset')" class="flex items-center gap-2 w-full text-left px-4 py-1.5 text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-cherry-700" data-dam-share-selection @click="shareSelection">
+                <i class="icon-dam-link text-sm text-zinc-600 dark:text-white" aria-hidden="true"></i>
+                Share selected files            </button>
+
+
+            <div class="border-t border-gray-100 dark:border-cherry-700 my-1"></div>
+            <button role="menuitem" class="flex items-center gap-2 w-full text-left px-4 py-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-600 text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-cherry-700" data-organize-ctx="boards" @click="organize('boards')">
+                <i class="icon-dam-folder text-sm text-zinc-600 dark:text-white" aria-hidden="true"></i>
+                Add to board…            </button>
+                        <button role="menuitem" class="flex items-center gap-2 w-full text-left px-4 py-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-600 text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-cherry-700" data-organize-ctx="labels" @click="organize('labels')">
+                <i class="icon-dam-tags text-sm text-zinc-600 dark:text-white" aria-hidden="true"></i>
+                Labels…            </button>
+                                    <button role="menuitem" class="flex items-center gap-2 w-full text-left px-4 py-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-600 text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-cherry-700" data-organize-ctx="sections" @click="organize('sections')">
+                <i class="icon-dam-notes text-sm text-zinc-600 dark:text-white" aria-hidden="true"></i>
+                Pin to section…            </button>
+                        <template v-if="item?.organize?.manual && item.member_position !== null && item.member_position !== undefined">
+                <button role="menuitem" class="flex items-center gap-2 w-full text-left px-4 py-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-600 text-sm text-gray-700 transition-colors hover:bg-gray-100 disabled:opacity-40 dark:text-gray-200 dark:hover:bg-cherry-700" :disabled="item.member_position === 0" data-organize-ctx="earlier" @click="organizeMember('move', -1)">↑ Move earlier</button>
+                <button role="menuitem" class="flex items-center gap-2 w-full text-left px-4 py-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-600 text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-cherry-700" data-organize-ctx="later" @click="organizeMember('move', 1)">↓ Move later</button>
+            </template>
+            <button role="menuitem"
+                v-if="item?.organize && (item.organize.type !== 'section' || (item.member_position !== null && item.member_position !== undefined))"
+                class="flex items-center gap-2 w-full text-left px-4 py-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-600 text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-cherry-700"
+                data-organize-ctx="remove"
+                @click="organizeMember('remove')"
+                v-text="(item.organize.type === 'section' ? 'Unpin from :name' : 'Remove from :name').replace(':name', item.organize.name)"
+            ></button>
+
+                        <div class="border-t border-gray-100 dark:border-cherry-700 my-1"></div>
+            <button role="menuitem" class="flex items-center gap-2 w-full text-left px-4 py-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-600 text-sm text-zinc-600 dark:text-white transition-colors hover:bg-red-600 hover:text-white" @click="delAsset">
+                <i class="icon-dam-delete text-sm" aria-hidden="true"></i>
+                Delete            </button>
+                    </template>
+    </div>

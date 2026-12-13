@@ -5,6 +5,7 @@ return [
     'api'                 => env('MOTHERSHIP_AI_API'),
     'index_enabled'       => (bool) env('MOTHERSHIP_AI_INDEX_ENABLED', false),
     'search_enabled'      => (bool) env('MOTHERSHIP_SMART_SEARCH_ENABLED', false),
+    'search_log'          => (bool) env('MOTHERSHIP_SMART_SEARCH_LOG', false),
     // `available` means the bridge answered /health within the last health_ttl seconds, not only that it is configured.
     'health_check'        => (bool) env('MOTHERSHIP_AI_HEALTH_CHECK', true),
     'health_ttl'          => 30,

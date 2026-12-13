@@ -14,6 +14,9 @@ namespace Mothership\DAM\Support;
  */
 final class PreviewKinds
 {
+    /** A ZIP-based native drawing. Metadata and embedded thumbnails are Library-only. */
+    public const FIGCRAFT = 'figcraft';
+
     /** The formats the browser model viewer renders and captures a thumbnail of (ADR 0006). */
     public const MODEL_VIEWER = ['glb', '3mf', 'stl'];
 

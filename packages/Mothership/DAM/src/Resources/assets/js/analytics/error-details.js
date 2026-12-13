@@ -34,6 +34,14 @@ export function errorDetails({ event, kind, origin, pathname }) {
             if (ERROR_TYPES.has(name)) details.error_type = name;
         }
         if (kind === "error") {
+            // Browser-generated diagnostics can have no Error object or frame.
+            // Only recognise exact messages locally. Never copy the text into an event.
+            if (!error && (event.message === "ResizeObserver loop limit exceeded"
+                || event.message === "ResizeObserver loop completed with undelivered notifications.")) {
+                details.category = "resize-loop";
+            } else if (!error && event.message === "Script error.") {
+                details.category = "opaque-script";
+            }
             Object.assign(details, sourceFrame({ source: event.filename, origin, pathname, line: event.lineno, column: event.colno }));
         }
         // A rejection has no ErrorEvent filename. Inspect a bounded stack only

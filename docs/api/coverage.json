@@ -1,18 +1,18 @@
 {
-  "accounted": 1624,
+  "accounted": 1632,
   "counts": {
     "api": 308,
     "authentication": 10,
-    "head-alias": 499,
+    "head-alias": 501,
     "health": 1,
-    "internal": 762,
+    "internal": 768,
     "page": 2,
     "public-link": 40,
     "static": 2,
     "unsupported": 0
   },
   "missing": [],
-  "registered": 1624,
+  "registered": 1632,
   "routes": [
     {
       "id": "DELETE * /admin/ai-agent/agents/{id}",
@@ -1646,6 +1646,16 @@
     },
     {
       "id": "GET * /admin/dam/upload-requests/{id}/submissions",
+      "kind": "internal",
+      "reason": "Browser/session, installer or framework implementation interface; not a supported bearer integration operation. Actual middleware remains in the route inventory."
+    },
+    {
+      "id": "GET * /admin/dam/watermarks",
+      "kind": "internal",
+      "reason": "Browser/session, installer or framework implementation interface; not a supported bearer integration operation. Actual middleware remains in the route inventory."
+    },
+    {
+      "id": "GET * /admin/dam/watermarks/{id}",
       "kind": "internal",
       "reason": "Browser/session, installer or framework implementation interface; not a supported bearer integration operation. Actual middleware remains in the route inventory."
     },
@@ -4160,6 +4170,16 @@
       "reason": "Laravel HEAD alias; see corresponding GET identity."
     },
     {
+      "id": "HEAD * /admin/dam/watermarks",
+      "kind": "head-alias",
+      "reason": "Laravel HEAD alias; see corresponding GET identity."
+    },
+    {
+      "id": "HEAD * /admin/dam/watermarks/{id}",
+      "kind": "head-alias",
+      "reason": "Laravel HEAD alias; see corresponding GET identity."
+    },
+    {
       "id": "HEAD * /admin/dashboard",
       "kind": "head-alias",
       "reason": "Laravel HEAD alias; see corresponding GET identity."
@@ -6215,6 +6235,11 @@
       "reason": "Browser/session, installer or framework implementation interface; not a supported bearer integration operation. Actual middleware remains in the route inventory."
     },
     {
+      "id": "POST * /admin/dam/assets/{asset}/approve",
+      "kind": "internal",
+      "reason": "Browser/session, installer or framework implementation interface; not a supported bearer integration operation. Actual middleware remains in the route inventory."
+    },
+    {
       "id": "POST * /admin/dam/assets/{asset}/attachments/{attachment}/promote",
       "kind": "internal",
       "reason": "Browser/session, installer or framework implementation interface; not a supported bearer integration operation. Actual middleware remains in the route inventory."
@@ -6341,6 +6366,16 @@
     },
     {
       "id": "POST * /admin/dam/collections",
+      "kind": "internal",
+      "reason": "Browser/session, installer or framework implementation interface; not a supported bearer integration operation. Actual middleware remains in the route inventory."
+    },
+    {
+      "id": "POST * /admin/dam/collections/selection/link",
+      "kind": "internal",
+      "reason": "Browser/session, installer or framework implementation interface; not a supported bearer integration operation. Actual middleware remains in the route inventory."
+    },
+    {
+      "id": "POST * /admin/dam/collections/selection/preview",
       "kind": "internal",
       "reason": "Browser/session, installer or framework implementation interface; not a supported bearer integration operation. Actual middleware remains in the route inventory."
     },
@@ -6666,6 +6701,11 @@
     },
     {
       "id": "POST * /admin/dam/upload-requests/{id}/reject",
+      "kind": "internal",
+      "reason": "Browser/session, installer or framework implementation interface; not a supported bearer integration operation. Actual middleware remains in the route inventory."
+    },
+    {
+      "id": "POST * /admin/dam/watermarks",
       "kind": "internal",
       "reason": "Browser/session, installer or framework implementation interface; not a supported bearer integration operation. Actual middleware remains in the route inventory."
     },
