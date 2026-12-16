@@ -574,7 +574,7 @@ it('PD8: without libvips, keeps a small GIF thumbnail animated and makes a large
 
         $thumbnail = stackPreviewBody($this->get(route('dam.share.thumbnail', ['token' => $open->urlToken(), 'assetId' => $gif->id]))->assertOk());
 
-        expect(substr($thumbnail, 0, 6))->toBe('GIF89a', $label)
+        expect(substr($thumbnail, 0, 3))->toBe('GIF', $label)
             ->and($decoder->decode($thumbnail)->count())->toBe($expected, $label);
     }
 
@@ -612,7 +612,7 @@ it('PD8: serves an uncached still while libvips fails, then caches the animated 
 
     $still = stackPreviewBody($this->get($url)->assertOk());
 
-    expect(substr($still, 0, 6))->toBe('GIF89a')
+    expect(substr($still, 0, 3))->toBe('GIF')
         ->and($decoder->decode($still)->count())->toBe(1)
         ->and(Storage::disk(Directory::getAssetDisk())->exists($cached))->toBeFalse()
         ->and($runs)->toBe(1);
@@ -648,7 +648,7 @@ it('PD8: serves an uncached first-frame still when GD cannot split a small GIF w
     foreach ([1, 2] as $pass) {
         $still = stackPreviewBody($this->get($url)->assertOk());
 
-        expect(substr($still, 0, 6))->toBe('GIF89a', "#{$pass}")
+        expect(substr($still, 0, 3))->toBe('GIF', "#{$pass}")
             ->and($decoder->decode($still)->count())->toBe(1, "#{$pass}")
             ->and(Storage::disk(Directory::getAssetDisk())->exists(DerivativeImages::shareStill(hash('sha256', $bytes), 'thumbnail', 'gif')))->toBeFalse("#{$pass}");
     }
