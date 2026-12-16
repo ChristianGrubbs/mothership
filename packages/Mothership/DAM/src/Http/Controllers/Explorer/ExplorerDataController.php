@@ -37,6 +37,7 @@ use Mothership\DAM\Services\Organization\VisibleAssets;
 use Mothership\DAM\Services\RoleBuilder;
 use Mothership\DAM\Services\VideoProxyStatus;
 use Mothership\DAM\Support\AdobeFormats;
+use Mothership\DAM\Support\DerivativeImages;
 use Mothership\DAM\Support\SearchTerms;
 
 class ExplorerDataController extends Controller
@@ -453,6 +454,8 @@ class ExplorerDataController extends Controller
             // capture flow binds every upload to the sha256 of the asset's
             // original, so a card has to carry it (ADR 0006).
             ->addSelect(['checksum' => ModelThumbnailService::checksumSubquery()])
+            // The original's stored MIME, so a grid thumbnail's `v` follows the same source type the thumbnail route reads.
+            ->addSelect(['object_mime_type' => ModelThumbnailService::mimeTypeSubquery()])
             // The uploader's name for the card and row; a file with no owner shows none.
             ->addSelect(['owner_name' => DB::table('admins')->select('name')->whereColumn('admins.id', 'dam_assets.created_by')->limit(1)])
             // The card's "N files in this stack" badge, counted in the same query.
@@ -505,10 +508,11 @@ class ExplorerDataController extends Controller
                             $generated !== ''        => basename(dirname($generated)),
                             // A plain raster has no recorded thumbnail: its derivative is keyed by the original's
                             // sha, so that sha names the bytes and lets the thumbnail route cache them for good.
-                            default                  => is_string($asset->checksum) && $asset->checksum !== '' ? $asset->checksum : null,
+                            default                  => is_string($asset->checksum) && $asset->checksum !== '' ? DerivativeImages::thumbnailVersion(sha256: $asset->checksum, sourceExtension: DerivativeImages::sourceExtension(extension: $asset->extension, mimeType: $asset->object_mime_type ?: $asset->mime_type, fileName: $asset->file_name)) : null,
                         },
                     ])
                     : '';
+                unset($asset->object_mime_type);
 
                 return $asset;
             });

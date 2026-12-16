@@ -70,6 +70,15 @@ class ModelThumbnailService
             ->limit(1);
     }
 
+    /** The MIME type the original's file object was stored with, beside checksumSubquery(). */
+    public static function mimeTypeSubquery(string $assetColumn = 'dam_assets.id'): Builder
+    {
+        return self::originalChecksumQuery()
+            ->whereColumn('dam_asset_files.dam_asset_id', $assetColumn)
+            ->select('dam_file_objects.mime_type')
+            ->limit(1);
+    }
+
     private static function originalChecksumQuery(): Builder
     {
         return AssetFile::query()

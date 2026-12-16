@@ -426,6 +426,28 @@ it('never reads an original over the byte cap, or in a format GD cannot decode, 
         ->and($hashes->ensure($layers))->toBe('unchanged');
 });
 
+// Every frame of an animated GIF decoded in production's bundled GD ran the 512 MB worker out of memory (2026-12-15). The
+// fixture's frames carry no graphic control extension, which Intervention's animation decoder refuses, so a return to
+// decoding every frame fails the hash.
+it('hashes an animated GIF from a first-frame WebP grid thumbnail', function () {
+    Storage::fake(Directory::getAssetDisk());
+    Queue::fake();
+    $bytes = "GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xFF\xFF\xFF"
+        ."\x2C\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00"
+        ."\x2C\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x4C\x01\x00".';';
+    $gif = Asset::query()->findOrFail(simUpload($this, $this->folder, 'spin.gif', $bytes)->assertCreated()->json('files.0.id'));
+    $grid = DerivativeImages::thumbnail(hash('sha256', $bytes), 'gif');
+
+    // A one-pixel picture hashes as flat; either answer means the GIF decoded.
+    expect(app(PerceptualHashes::class)->ensure($gif, force: true))->toBeIn([PerceptualHashes::STATUS_HASHED, 'flat'])
+        ->and($grid)->toEndWith('thumbnail.webp');
+
+    $webp = (string) Storage::disk(Directory::getAssetDisk())->get($grid);
+
+    expect(substr($webp, 8, 4))->toBe('WEBP')
+        ->and(imagecolorat(imagecreatefromstring($webp), 0, 0) & 0xFF)->toBeLessThan(64, 'the first (black) frame');
+});
+
 it('answers REST like the Library: list, one asset and dismiss, under its scopes', function () {
     $a = simAsset($this->folder, 'mascot.jpg');
     $b = simAsset($this->folder, 'mascot-2.jpg');

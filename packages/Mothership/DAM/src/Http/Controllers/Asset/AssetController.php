@@ -1860,7 +1860,8 @@ class AssetController extends Controller
 
             try {
                 $fileContent = $this->readOriginalBytes($object);
-                $image = (new ImageManager(new Driver))->decode($fileContent);
+                // A still output needs one frame: decoding every frame of a large animated GIF exhausts the worker.
+                $image = (new ImageManager(new Driver, decodeAnimation: strtolower($format ?: (string) $asset->extension) === 'gif'))->decode($fileContent);
 
                 if ($width || $height) {
                     $image->scale($width ? (int) $width : null, $height ? (int) $height : null);

@@ -1,11 +1,14 @@
 <?php
 
+use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Process\PendingProcess;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Number;
 use Intervention\Image\Drivers\Gd\Driver;
@@ -15,6 +18,8 @@ use Mothership\DAM\Models\AssetFile;
 use Mothership\DAM\Models\Directory;
 use Mothership\DAM\Models\FileObject;
 use Mothership\DAM\Models\Share;
+use Mothership\DAM\Services\ContentStore;
+use Mothership\DAM\Services\Share\SharedFilePreview;
 use Mothership\DAM\Services\Share\SharedFiles;
 use Mothership\DAM\Support\DerivativeImages;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
@@ -477,9 +482,10 @@ it('PD8: previews and thumbnails a stacked GIF as a one-frame WebP still on a pr
     $disk->put($gif->fileObject->path, $bytes);
     DB::table('dam_file_objects')->where('id', $gif->file_object_id)->update(['size' => strlen($bytes)]);
 
-    // An animated copy another path cached for the same blob is never what the share serves.
+    // An animated copy another path cached for the same blob (the grid's `thumbnail.gif` of earlier releases) is never
+    // what the share serves.
     $sha = (string) $gif->fileObject->sha256;
-    $disk->put(DerivativeImages::thumbnail($sha, 'gif'), $bytes);
+    $disk->put(DerivativeImages::key($sha, DerivativeImages::RECIPE_THUMBNAIL, 'gif'), $bytes);
     $disk->put(DerivativeImages::preview($sha, 1920, 'gif'), $bytes);
 
     $previewOnly = Share::factory()->forDirectory($this->folder->id)->create(['allow_download' => false]);
@@ -509,12 +515,16 @@ it('PD8: a main GIF previews and thumbnails as a one-frame WebP still on a previ
     $gif->markGraphContentChanged()->save();
     $gif->directories()->attach($this->folder->id);
 
-    // An animated thumbnail another path cached for the same blob is never what a preview-only link serves.
+    // An animated thumbnail another path cached for the same blob (the grid's `thumbnail.gif` of earlier releases) is never
+    // what a preview-only link serves.
     $sha = hash('sha256', $bytes);
-    Storage::disk(Directory::getAssetDisk())->put(DerivativeImages::thumbnail($sha, 'gif'), $bytes);
+    Storage::disk(Directory::getAssetDisk())->put(DerivativeImages::key($sha, DerivativeImages::RECIPE_THUMBNAIL, 'gif'), $bytes);
 
     $closed = Share::factory()->forAsset($gif->id)->create(['allow_download' => false]);
     $open = Share::factory()->forAsset($gif->id)->create();
+    // The downloads-on link caches its animated share-thumbnail.gif first; the preview-only link below still never serves it.
+    $this->get(route('dam.share.thumbnail', ['token' => $open->urlToken(), 'assetId' => $gif->id]))->assertOk();
+    expect(Storage::disk(Directory::getAssetDisk())->exists(DerivativeImages::shareStill($sha, 'thumbnail', 'gif')))->toBeTrue();
     $closedFolder = Share::factory()->forDirectory($this->folder->id)->create(['allow_download' => false]);
 
     foreach ([
@@ -536,9 +546,247 @@ it('PD8: a main GIF previews and thumbnails as a one-frame WebP still on a previ
     $original = stackPreviewBody($this->get(route('dam.share.preview', ['token' => $open->urlToken()]))->assertOk());
     expect($original)->toBe($bytes)->and($decoder->decode($original)->count())->toBe(2);
     // Positive control: with downloads on, the main GIF's thumbnail stays animated. It is the link's own share-* copy,
-    // never the `thumbnail.gif` another path cached above.
+    // read back from its cache, never the `thumbnail.gif` another path cached above.
     $thumbnail = stackPreviewBody($this->get(route('dam.share.thumbnail', ['token' => $open->urlToken(), 'assetId' => $gif->id]))->assertOk());
     expect(substr($thumbnail, 0, 6))->toBe('GIF89a')->and($decoder->decode($thumbnail)->count())->toBe(2)
         ->and(Storage::disk(Directory::getAssetDisk())->exists(DerivativeImages::shareStill($sha, 'thumbnail', 'gif')))->toBeTrue();
     expect($closed->fresh()->download_count)->toBe(0);
+});
+
+// PD8's animated copy is made by libvips out of process. When libvips fails, GD decodes every frame only of a GIF it can
+// hold: production's bundled GD counts each frame against memory_limit, and a large animated GIF exhausted the worker.
+it('PD8: without libvips, keeps a small GIF thumbnail animated and makes a large-canvas GIF a still', function () {
+    Process::fake(['*' => Process::result(output: '', errorOutput: 'no gifsave', exitCode: 1)]);
+    $decoder = new ImageManager(new Driver);
+    $frame = fn (string $pixels): string => "\x21\xF9\x04\x00\x0A\x00\x00\x00"."\x2C\x00\x00\x00\x00\x01\x00\x01\x00\x00".$pixels;
+    $frames = "\x21\xFF\x0BNETSCAPE2.0\x03\x01\x00\x00\x00".$frame("\x02\x02\x44\x01\x00").$frame("\x02\x02\x4C\x01\x00").';';
+
+    foreach ([
+        'small' => ["GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xFF\xFF\xFF".$frames, 2],
+        // A 4000 x 4000 canvas: 4000 x 4000 x 2 frames x 5 bytes is past the GD budget.
+        'large' => ["GIF89a\xA0\x0F\xA0\x0F\x80\x00\x00\x00\x00\x00\xFF\xFF\xFF".$frames, 1],
+    ] as $label => [$bytes, $expected]) {
+        $gif = Asset::factory()->create(['file_name' => "{$label}.gif", 'extension' => 'gif', 'file_type' => 'image', 'mime_type' => 'image/gif', 'path' => "assets/StackPreview/{$label}.gif"]);
+        Storage::disk(Directory::getAssetDisk())->put($gif->path, $bytes);
+        $gif->markGraphContentChanged()->save();
+        $gif->directories()->attach($this->folder->id);
+        $open = Share::factory()->forAsset($gif->id)->create();
+
+        $thumbnail = stackPreviewBody($this->get(route('dam.share.thumbnail', ['token' => $open->urlToken(), 'assetId' => $gif->id]))->assertOk());
+
+        expect(substr($thumbnail, 0, 3))->toBe('GIF', $label)
+            ->and($decoder->decode($thumbnail)->count())->toBe($expected, $label);
+    }
+
+    Process::assertRan(fn ($process): bool => $process->command[0] === 'vips' && str_ends_with($process->command[2], '[n=-1]'));
+});
+
+// The GD budget counts every frame, found by the GIF's image descriptors: graphic control extensions are optional, so a
+// many-frame GIF without them is still over budget. A one-frame stand-in for the animated copy is never cached, so the
+// next request runs libvips again; libvips' animated copy is cached and read back without running it again.
+it('PD8: serves an uncached still while libvips fails, then caches the animated copy libvips makes', function () {
+    $runs = 0;
+    $vipsWorks = false;
+    Process::fake(function (PendingProcess $process) use (&$runs, &$vipsWorks) {
+        $runs++;
+
+        if (! $vipsWorks) {
+            return Process::result(output: '', errorOutput: 'no gifsave', exitCode: 1);
+        }
+
+        file_put_contents($process->command[3], stackPreviewAnimatedGif());
+
+        return Process::result();
+    });
+    $decoder = new ImageManager(new Driver);
+    // 20 frames with no graphic control extension on a 1000 x 1000 canvas: 1000 x 1000 x 20 x 5 bytes is past the budget.
+    $bytes = "GIF89a\xE8\x03\xE8\x03\x80\x00\x00\x00\x00\x00\xFF\xFF\xFF"
+        .str_repeat("\x2C\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00", 20).';';
+    $gif = Asset::factory()->create(['file_name' => 'many.gif', 'extension' => 'gif', 'file_type' => 'image', 'mime_type' => 'image/gif', 'path' => 'assets/StackPreview/many.gif']);
+    Storage::disk(Directory::getAssetDisk())->put($gif->path, $bytes);
+    $gif->markGraphContentChanged()->save();
+    $gif->directories()->attach($this->folder->id);
+    $open = Share::factory()->forAsset($gif->id)->create();
+    $url = route('dam.share.thumbnail', ['token' => $open->urlToken(), 'assetId' => $gif->id]);
+    $cached = DerivativeImages::shareStill(hash('sha256', $bytes), 'thumbnail', 'gif');
+
+    $still = stackPreviewBody($this->get($url)->assertOk());
+
+    expect(substr($still, 0, 3))->toBe('GIF')
+        ->and($decoder->decode($still)->count())->toBe(1)
+        ->and(Storage::disk(Directory::getAssetDisk())->exists($cached))->toBeFalse()
+        ->and($runs)->toBe(1);
+
+    $vipsWorks = true;
+
+    foreach (['cold', 'warm'] as $pass) {
+        $animated = stackPreviewBody($this->get($url)->assertOk());
+
+        expect($animated)->toBe(stackPreviewAnimatedGif(), $pass)
+            ->and($decoder->decode($animated)->count())->toBe(2, $pass)
+            ->and($runs)->toBe(2, $pass);
+    }
+
+    expect(Storage::disk(Directory::getAssetDisk())->exists($cached))->toBeTrue();
+});
+
+// A GIF small enough for GD whose frames carry no graphic control extension: Intervention refuses to split it, so the
+// share serves its first frame, uncached, and runs libvips again on the next request.
+it('PD8: serves an uncached first-frame still when GD cannot split a small GIF without control extensions', function () {
+    Process::fake(['*' => Process::result(output: '', errorOutput: 'no gifsave', exitCode: 1)]);
+    $decoder = new ImageManager(new Driver);
+    $bytes = "GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xFF\xFF\xFF"
+        ."\x2C\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00"
+        ."\x2C\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x4C\x01\x00".';';
+    $gif = Asset::factory()->create(['file_name' => 'bare.gif', 'extension' => 'gif', 'file_type' => 'image', 'mime_type' => 'image/gif', 'path' => 'assets/StackPreview/bare.gif']);
+    Storage::disk(Directory::getAssetDisk())->put($gif->path, $bytes);
+    $gif->markGraphContentChanged()->save();
+    $gif->directories()->attach($this->folder->id);
+    $open = Share::factory()->forAsset($gif->id)->create();
+    $url = route('dam.share.thumbnail', ['token' => $open->urlToken(), 'assetId' => $gif->id]);
+
+    foreach ([1, 2] as $pass) {
+        $still = stackPreviewBody($this->get($url)->assertOk());
+
+        expect(substr($still, 0, 3))->toBe('GIF', "#{$pass}")
+            ->and($decoder->decode($still)->count())->toBe(1, "#{$pass}")
+            ->and(Storage::disk(Directory::getAssetDisk())->exists(DerivativeImages::shareStill(hash('sha256', $bytes), 'thumbnail', 'gif')))->toBeFalse("#{$pass}");
+    }
+
+    Process::assertRanTimes(fn ($process): bool => $process->command[0] === 'vips', 2);
+});
+
+// Without libvips, a GIF copy is bounded on both sides as `vips thumbnail` bounds it, and a canvas too large for even one
+// frame in GD is never decoded: the link answers with its placeholder.
+it('PD8: without libvips, bounds a portrait GIF copy on both sides and never decodes an oversized canvas', function () {
+    Process::fake(['*' => Process::result(output: '', errorOutput: 'no gifsave', exitCode: 1)]);
+    $frame = fn (string $pixels): string => "\x21\xF9\x04\x00\x0A\x00\x00\x00"."\x2C\x00\x00\x00\x00\x01\x00\x01\x00\x00".$pixels;
+    $frames = "\x21\xFF\x0BNETSCAPE2.0\x03\x01\x00\x00\x00".$frame("\x02\x02\x44\x01\x00").$frame("\x02\x02\x4C\x01\x00").';';
+    $thumbnail = function (string $name, string $bytes) {
+        $gif = Asset::factory()->create(['file_name' => $name, 'extension' => 'gif', 'file_type' => 'image', 'mime_type' => 'image/gif', 'path' => 'assets/StackPreview/'.$name]);
+        Storage::disk(Directory::getAssetDisk())->put($gif->path, $bytes);
+        $gif->markGraphContentChanged()->save();
+        $gif->directories()->attach($this->folder->id);
+        $open = Share::factory()->forAsset($gif->id)->create();
+
+        return $this->get(route('dam.share.thumbnail', ['token' => $open->urlToken(), 'assetId' => $gif->id]));
+    };
+
+    // A 200 x 600 GIF.
+    ob_start();
+    imagegif(imagecreatetruecolor(200, 600));
+    $portrait = stackPreviewBody($thumbnail('tall.gif', (string) ob_get_clean())->assertOk());
+    $size = getimagesizefromstring($portrait);
+
+    expect(substr($portrait, 0, 3))->toBe('GIF')
+        ->and([$size[0], $size[1]])->toBe([100, 300]);
+
+    // An 8000 x 8000 GIF whose one frame fills the canvas: at five bytes a pixel that is 320 MB. The placeholder answers
+    // (404 here, where the placeholder SVG is not published), and no copy is cached.
+    $canvas = imagecreate(8000, 8000);
+    imagecolorallocate($canvas, 0, 0, 0);
+    ob_start();
+    imagegif($canvas);
+    $huge = (string) ob_get_clean();
+    imagedestroy($canvas);
+
+    $thumbnail('huge.gif', $huge)->assertNotFound();
+
+    expect(Storage::disk(Directory::getAssetDisk())->exists(DerivativeImages::shareStill(hash('sha256', $huge), 'thumbnail', 'gif')))->toBeFalse();
+});
+
+// The animated copy goes to storage through a pending key. When storage refuses it (the staging write or the move into
+// place), the cold request is still answered with the copy libvips made, sent from its temporary file, which is deleted
+// once sent; no pending key is left behind, and the next request runs libvips again and caches the copy.
+it('PD8: serves the libvips copy when storage refuses it, and caches it on the next request', function (string $refused) {
+    $runs = 0;
+    Process::fake(function (PendingProcess $process) use (&$runs) {
+        $runs++;
+        file_put_contents($process->command[3], stackPreviewAnimatedGif());
+
+        return Process::result();
+    });
+    $name = Directory::getAssetDisk();
+    $fake = Storage::disk($name);
+    $refusing = new class($fake->getDriver(), $fake->getAdapter(), $fake->getConfig()) extends FilesystemAdapter
+    {
+        public ?string $refuse = null;
+
+        private bool $failing = false;
+
+        public function put($path, $contents, $options = [])
+        {
+            if ($this->refuse === 'throw' && str_contains($path, '.pending.')) {
+                // The recovery probe that follows throws too.
+                $this->failing = true;
+
+                throw new RuntimeException('storage unavailable');
+            }
+
+            return $this->refuse === 'put' && str_contains($path, '.pending.') ? false : parent::put($path, $contents, $options);
+        }
+
+        public function exists($path)
+        {
+            if ($this->failing) {
+                // Once: the request's recovery probe fails, and the test can read the store afterwards.
+                $this->failing = false;
+
+                throw new RuntimeException('storage unavailable');
+            }
+
+            return parent::exists($path);
+        }
+
+        public function move($from, $to)
+        {
+            return $this->refuse === 'move' ? false : parent::move($from, $to);
+        }
+    };
+    Storage::set($name, $refusing);
+
+    $bytes = stackPreviewAnimatedGif().'-refused-'.$refused;
+    $gif = Asset::factory()->create(['file_name' => "refused-{$refused}.gif", 'extension' => 'gif', 'file_type' => 'image', 'mime_type' => 'image/gif', 'path' => "assets/StackPreview/refused-{$refused}.gif"]);
+    Storage::disk($name)->put($gif->path, $bytes);
+    $gif->markGraphContentChanged()->save();
+    $gif->directories()->attach($this->folder->id);
+    $open = Share::factory()->forAsset($gif->id)->create();
+    $url = route('dam.share.thumbnail', ['token' => $open->urlToken(), 'assetId' => $gif->id]);
+    $cached = DerivativeImages::shareStill(hash('sha256', $bytes), 'thumbnail', 'gif');
+
+    $refusing->refuse = $refused;
+    $cold = $this->get($url)->assertOk()->baseResponse;
+    expect($cold)->toBeInstanceOf(BinaryFileResponse::class);
+    $temporary = $cold->getFile()->getPathname();
+    ob_start();
+    $cold->sendContent();
+    $sent = (string) ob_get_clean();
+
+    expect($sent)->toBe(stackPreviewAnimatedGif())
+        ->and(file_exists($temporary))->toBeFalse()
+        ->and(Storage::disk($name)->exists($cached))->toBeFalse()
+        ->and(Storage::disk($name)->allFiles(dirname($cached)))->toBe([]);
+
+    $refusing->refuse = null;
+
+    expect(stackPreviewBody($this->get($url)->assertOk()))->toBe(stackPreviewAnimatedGif())
+        ->and(Storage::disk($name)->exists($cached))->toBeTrue()
+        ->and(Storage::disk($name)->allFiles(dirname($cached)))->toBe([$cached])
+        ->and($runs)->toBe(2);
+})->with(['staging write refused' => 'put', 'move refused' => 'move', 'storage throwing' => 'throw']);
+
+// Without libvips, a GIF source past the GD fallback's byte cap is never read into PHP: the guard refuses it by its
+// recorded size before the source stream is opened (the caller then answers with its placeholder).
+it('PD8: without libvips, never reads a GIF source over the byte cap', function () {
+    Process::fake(['*' => Process::result(output: '', errorOutput: 'no gifsave', exitCode: 1)]);
+    $object = new FileObject(['sha256' => str_repeat('a', 64), 'mime_type' => 'image/gif', 'size' => 128 * 1024 * 1024 + 1]);
+    $destination = DerivativeImages::shareStill(str_repeat('a', 64), 'thumbnail', 'gif');
+    $store = Mockery::mock(ContentStore::class);
+    $store->shouldReceive('localPath')->andThrow(new RuntimeException('no local copy'));
+    $store->shouldNotReceive('open');
+    app()->instance(ContentStore::class, $store);
+
+    expect(fn () => app(SharedFilePreview::class)->derivative(object: $object, destination: $destination, sourceExtension: 'gif', maxSize: 300))
+        ->toThrow(RuntimeException::class, 'GIF too large to read in PHP without libvips.');
+    expect(Storage::disk(Directory::getAssetDisk())->exists($destination))->toBeFalse();
 });

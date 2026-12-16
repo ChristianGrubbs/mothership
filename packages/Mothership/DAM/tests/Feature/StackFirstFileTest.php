@@ -4,6 +4,8 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
+use Intervention\Image\Drivers\Gd\Driver;
+use Intervention\Image\ImageManager;
 use Mothership\DAM\Jobs\ComputeAssetPhash;
 use Mothership\DAM\Jobs\ProcessAssetUpload;
 use Mothership\DAM\Models\Asset;
@@ -340,4 +342,56 @@ it('retains singleton converter access while requiring download permission for a
     $url = route('admin.dam.assets.custom_download', ['id' => $this->asset->id, 'format' => 'png']);
     $this->get($url)->assertOk();
     $this->getJson($url.'&file='.$this->second['id'])->assertForbidden();
+});
+
+// A still output decodes only the first frame of an animated GIF: of the main GIF asset, and of a GIF the request
+// selected from a stack. The fixture's frames carry no graphic control extension, which Intervention's animation decoder
+// refuses, so decoding every frame would fail the request. A GIF output keeps every frame.
+it('converts an animated GIF to a PNG of its first frame, for the main file and a selected stack member', function () {
+    // Two 1x1 frames, black then white, with no graphic control extension.
+    $bytes = "GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xFF\xFF\xFF"
+        ."\x2C\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00"
+        ."\x2C\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x4C\x01\x00".';';
+    $member = $this->postJson($this->base.'/files', [
+        'file' => UploadedFile::fake()->createWithContent('spin.gif', $bytes), 'role' => 'alternate',
+    ])->assertCreated()->json('id');
+
+    $gif = Asset::withoutEvents(fn () => Asset::factory()->create([
+        'file_name' => 'spin.gif', 'path' => 'assets/Arrange/spin.gif', 'file_type' => 'image', 'extension' => 'gif', 'mime_type' => 'image/gif',
+    ]));
+    Storage::disk(Directory::getAssetDisk())->put($gif->path, $bytes);
+    $gif->markGraphContentChanged()->save();
+    $gif->directories()->attach(Directory::factory()->create()->id);
+
+    foreach ([
+        'main GIF'        => route('admin.dam.assets.custom_download', ['id' => $gif->id]).'?format=png',
+        'selected member' => route('admin.dam.assets.custom_download', ['id' => $this->asset->id]).'?file='.$member.'&format=png',
+    ] as $label => $url) {
+        $path = $this->get($url)->assertOk()->baseResponse->getFile()->getPathname();
+        $png = (string) file_get_contents($path);
+        @unlink($path);
+
+        expect(substr($png, 1, 3))->toBe('PNG', $label)
+            ->and(imagecolorat(imagecreatefromstring($png), 0, 0) & 0xFF)->toBeLessThan(64, "{$label}: the first (black) frame");
+    }
+});
+
+it('keeps every frame when it resizes an animated GIF to a GIF', function () {
+    $frame = fn (string $pixels): string => "\x21\xF9\x04\x00\x0A\x00\x00\x00"."\x2C\x00\x00\x00\x00\x01\x00\x01\x00\x00".$pixels;
+    $bytes = "GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xFF\xFF\xFF\x21\xFF\x0BNETSCAPE2.0\x03\x01\x00\x00\x00"
+        .$frame("\x02\x02\x44\x01\x00").$frame("\x02\x02\x4C\x01\x00").';';
+    $gif = Asset::withoutEvents(fn () => Asset::factory()->create([
+        'file_name' => 'loop.gif', 'path' => 'assets/Arrange/loop.gif', 'file_type' => 'image', 'extension' => 'gif', 'mime_type' => 'image/gif',
+    ]));
+    Storage::disk(Directory::getAssetDisk())->put($gif->path, $bytes);
+    $gif->markGraphContentChanged()->save();
+    $gif->directories()->attach(Directory::factory()->create()->id);
+
+    $path = $this->get(route('admin.dam.assets.custom_download', ['id' => $gif->id]).'?width=2&height=2')->assertOk()->baseResponse->getFile()->getPathname();
+    $out = (string) file_get_contents($path);
+    @unlink($path);
+
+    expect(substr($out, 0, 3))->toBe('GIF')
+        ->and(getimagesizefromstring($out)[0])->toBe(2)
+        ->and((new ImageManager(new Driver))->decode($out)->count())->toBe(2);
 });

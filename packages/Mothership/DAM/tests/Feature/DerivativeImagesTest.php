@@ -3,6 +3,8 @@
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Intervention\Image\Drivers\Gd\Driver;
+use Intervention\Image\ImageManager;
 use Mothership\DAM\Http\Controllers\FileController;
 use Mothership\DAM\Models\Asset;
 use Mothership\DAM\Models\Directory;
@@ -10,6 +12,7 @@ use Mothership\DAM\Models\Share;
 use Mothership\DAM\Services\AssetDeletionService;
 use Mothership\DAM\Services\ContentStore;
 use Mothership\DAM\Support\DerivativeImages;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 beforeEach(function () {
     $this->loginAsAdmin();
@@ -171,7 +174,12 @@ it('keys derivatives by content under derivatives/<sha[0:2]>/<sha>/<recipe>.<ext
     $base = 'derivatives/'.substr($sha, 0, 2).'/'.$sha.'/';
 
     expect(DerivativeImages::thumbnail($sha, 'PNG'))->toBe($base.'thumbnail.webp')
-        ->and(DerivativeImages::thumbnail($sha, 'gif'))->toBe($base.'thumbnail.gif')
+        ->and(DerivativeImages::thumbnail($sha, 'gif'))->toBe($base.'thumbnail.webp')
+        ->and(DerivativeImages::preview($sha, 1920, 'gif'))->toBe($base.'preview-1920.gif')
+        ->and(DerivativeImages::thumbnailVersion($sha, 'GIF'))->toBe($sha.'-still')
+        ->and(DerivativeImages::thumbnailVersion($sha, 'png'))->toBe($sha)
+        ->and(DerivativeImages::thumbnailVersion($sha, '', 'image/gif; charset=binary'))->toBe($sha.'-still')
+        ->and(DerivativeImages::thumbnailVersion($sha, 'png', 'image/gif'))->toBe($sha)
         ->and(DerivativeImages::preview($sha, 300, 'avif'))->toBe($base.'preview-300.avif')
         ->and(DerivativeImages::preview($sha, 300, 'jpg'))->toBe($base.'preview-300.webp')
         ->and(DerivativeImages::poster($sha))->toBe($base.'poster.jpg')
@@ -205,7 +213,8 @@ it('generates WebP thumbnails and previews at the sha-keyed path', function (str
     'JPEG thumbnail' => ['thumbnail', 'jpg'],
 ]);
 
-it('keeps GIF and already-WebP sources in their own format', function (string $format, string $mime) {
+// A GIF's grid thumbnail is a WebP still (the next test).
+it('keeps already-WebP sources in their own format', function (string $format, string $mime) {
     $storage = Storage::disk(Directory::getAssetDisk());
     $path = 'assets/Root/kept.'.$format;
     [, $sha] = derivativeAsset($path, derivativeFixture($format));
@@ -219,9 +228,59 @@ it('keeps GIF and already-WebP sources in their own format', function (string $f
     expect(getimagesizefromstring($storage->get($destination))['mime'])->toBe($mime)
         ->and($response->headers->get('Content-Type'))->toBe($mime);
 })->with([
-    'gif'  => ['gif', 'image/gif'],
     'webp' => ['webp', 'image/webp'],
 ]);
+
+// Two 1x1 frames, black then white. Frames without a graphic control extension are refused by Intervention's animation
+// decoder, so that fixture fails outright if every frame is decoded again.
+it('thumbnails an animated GIF as its first frame in a WebP still, immutable only under the -still version', function (bool $controlExtensions) {
+    $storage = Storage::disk(Directory::getAssetDisk());
+    $gce = $controlExtensions ? "\x21\xF9\x04\x00\x0A\x00\x00\x00" : '';
+    $frame = fn (string $pixels): string => $gce."\x2C\x00\x00\x00\x00\x01\x00\x01\x00\x00".$pixels;
+    $bytes = "GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xFF\xFF\xFF\x21\xFF\x0BNETSCAPE2.0\x03\x01\x00\x00\x00"
+        .$frame("\x02\x02\x44\x01\x00").$frame("\x02\x02\x4C\x01\x00").';';
+    $decoder = new ImageManager(new Driver);
+
+    [$asset, $sha] = derivativeAsset('assets/Root/spin-'.($controlExtensions ? 'gce' : 'bare').'.gif', $bytes);
+    // What an earlier release cached for this blob: an animated GIF tile, never served again.
+    $storage->put(DerivativeImages::key($sha, DerivativeImages::RECIPE_THUMBNAIL, 'gif'), $bytes);
+
+    foreach ([$sha.'-still' => true, $sha => false] as $version => $immutable) {
+        request()->merge(['path' => $asset->path, 'v' => $version]);
+        $response = (new FileController)->thumbnail();
+        $body = $response instanceof BinaryFileResponse ? (string) file_get_contents($response->getFile()->getPathname()) : (string) $response->getContent();
+
+        expect(substr($body, 8, 4))->toBe('WEBP', "v={$version}")
+            ->and((string) $response->headers->get('Content-Type'))->toStartWith('image/webp')
+            ->and($decoder->decode($body)->count())->toBe(1)
+            ->and(imagecolorat(imagecreatefromstring($body), 0, 0) & 0xFF)->toBeLessThan(64, 'the first (black) frame')
+            ->and($response->headers->hasCacheControlDirective('immutable'))->toBe($immutable, "v={$version}");
+    }
+
+    $storage->assertExists(DerivativeImages::thumbnail($sha, 'gif'));
+})->with(['with control extensions' => true, 'without control extensions' => false]);
+
+// The Explorer listing and the thumbnail route read the source type the same way: a GIF named without a suffix, whose
+// asset row says only octet-stream, is known as a GIF by its stored file object on both sides.
+it('lists a suffixless GIF with the -still version its thumbnail route serves immutably', function () {
+    $bytes = derivativeFixture('gif');
+    [$asset, $sha] = derivativeAsset('assets/Root/spin', $bytes);
+    $asset->forceFill(['extension' => '', 'mime_type' => 'application/octet-stream', 'file_type' => 'image'])->saveQuietly();
+    app(ContentStore::class)->current($asset)->forceFill(['mime_type' => 'image/gif'])->save();
+    $folder = Directory::create(['name' => 'Suffixless '.uniqid()]);
+    $asset->directories()->attach($folder->id);
+
+    $row = collect($this->getJson('/admin/dam/explorer/data?directory_id='.$folder->id)->assertOk()->json('assets'))->firstWhere('id', $asset->id);
+    parse_str((string) parse_url($row['path'], PHP_URL_QUERY), $query);
+
+    expect($query['v'] ?? null)->toBe($sha.'-still')
+        ->and($row)->not->toHaveKey('object_mime_type');
+
+    $response = $this->get($row['path'])->assertOk();
+
+    expect((string) $response->headers->get('Content-Type'))->toStartWith('image/webp')
+        ->and($response->headers->hasCacheControlDirective('immutable'))->toBeTrue();
+});
 
 it('shares one derivative between assets that share a blob', function () {
     $storage = Storage::disk(Directory::getAssetDisk());

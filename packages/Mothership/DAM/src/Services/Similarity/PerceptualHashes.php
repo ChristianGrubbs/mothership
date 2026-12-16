@@ -282,8 +282,9 @@ class PerceptualHashes
             $local->release();
         }
 
-        $image = (new ImageManager(new Driver))->decode($bytes)->scale(width: self::THUMBNAIL_EDGE);
-        $encoded = DerivativeImages::encodeFor($image, $extension);
+        // The grid thumbnail is a still (first frame); its destination names its format (DerivativeImages::thumbnail()).
+        $image = (new ImageManager(new Driver, decodeAnimation: false))->decode($bytes)->scale(width: self::THUMBNAIL_EDGE);
+        $encoded = DerivativeImages::encodeFor($image, DerivativeImages::formatOf($destination));
         $storage->put($destination, $encoded);
 
         return [$encoded, ''];
