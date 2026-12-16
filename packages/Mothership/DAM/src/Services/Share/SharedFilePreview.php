@@ -182,6 +182,11 @@ final class SharedFilePreview
             return $animated;
         }
 
+        // Without libvips a GIF is read whole and decoded in this worker; past GD_SOURCE_BYTES the caller's placeholder answers.
+        if ($format === 'gif' && (int) $object->size > self::GD_SOURCE_BYTES) {
+            throw new \RuntimeException('GIF too large to read in PHP without libvips.');
+        }
+
         $stream = $this->contentStore->open($object);
 
         try {
@@ -233,6 +238,9 @@ final class SharedFilePreview
     /** Above this even one frame (five bytes a pixel) is not decoded in PHP: half the 512 MB worker. */
     private const GD_STILL_BYTES = 256 * 1024 * 1024;
 
+    /** Above this a GIF source is not read into PHP for the GD fallback, leaving the worker room for its decoded canvas. */
+    private const GD_SOURCE_BYTES = 128 * 1024 * 1024;
+
     /**
      * An animated GIF copy at most `$maxSize` on its long side, made by `vips thumbnail` with every frame (`[n=-1]`), or
      * null when libvips is missing or fails (the caller then decodes in GD, bounded by gifFitsGd(), and caches only an
@@ -256,10 +264,18 @@ final class SharedFilePreview
                 return null;
             }
 
-            $imageData = (string) file_get_contents($made);
-            Storage::disk(Directory::getAssetDisk())->put($destination, $imageData);
+            // Every frame is kept, so the copy is streamed to storage and served from there, never read into this worker.
+            $handle = fopen($made, 'rb');
 
-            return response($imageData, 200)->header('Content-Type', 'image/gif');
+            try {
+                Storage::disk(Directory::getAssetDisk())->writeStream($destination, $handle);
+            } finally {
+                if (is_resource($handle)) {
+                    fclose($handle);
+                }
+            }
+
+            return $this->storedFile($destination, 'image/gif');
         } catch (\Throwable $e) {
             Log::info('DAM share GIF: libvips could not make the animated copy.', ['file_object' => $object->id, 'error' => $e->getMessage()]);
 

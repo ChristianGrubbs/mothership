@@ -673,9 +673,16 @@ it('PD8: without libvips, bounds a portrait GIF copy on both sides and never dec
     expect(substr($portrait, 0, 3))->toBe('GIF')
         ->and([$size[0], $size[1]])->toBe([100, 300]);
 
-    // An 8000 x 8000 canvas: one frame at five bytes a pixel is 320 MB. The placeholder answers (404 here, where the
-    // placeholder SVG is not published), never a decoded copy.
-    $oversized = $thumbnail('huge.gif', "GIF89a\x40\x1F\x40\x1F\x80\x00\x00\x00\x00\x00\xFF\xFF\xFF".$frames);
+    // An 8000 x 8000 GIF whose one frame fills the canvas: at five bytes a pixel that is 320 MB. The placeholder answers
+    // (404 here, where the placeholder SVG is not published), and no copy is cached.
+    $canvas = imagecreate(8000, 8000);
+    imagecolorallocate($canvas, 0, 0, 0);
+    ob_start();
+    imagegif($canvas);
+    $huge = (string) ob_get_clean();
+    imagedestroy($canvas);
 
-    expect($oversized->status() === 404 || ! str_starts_with(stackPreviewBody($oversized), 'GIF'))->toBeTrue();
+    $thumbnail('huge.gif', $huge)->assertNotFound();
+
+    expect(Storage::disk(Directory::getAssetDisk())->exists(DerivativeImages::shareStill(hash('sha256', $huge), 'thumbnail', 'gif')))->toBeFalse();
 });
