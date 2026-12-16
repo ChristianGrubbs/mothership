@@ -5,6 +5,7 @@ namespace Mothership\DAM\Services\Share;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Intervention\Image\Drivers\Gd\Driver;
 use Intervention\Image\Encoders\WebpEncoder;
 use Intervention\Image\ImageManager;
@@ -265,17 +266,14 @@ final class SharedFilePreview
             }
 
             // Every frame is kept, so the copy is streamed to storage and served from there, never read into this worker.
-            $handle = fopen($made, 'rb');
-
-            try {
-                Storage::disk(Directory::getAssetDisk())->writeStream($destination, $handle);
-            } finally {
-                if (is_resource($handle)) {
-                    fclose($handle);
-                }
+            if (self::publish(localPath: $made, destination: $destination)) {
+                return $this->storedFile($destination, 'image/gif');
             }
 
-            return $this->storedFile($destination, 'image/gif');
+            // Storage refused the copy: this request still gets it, and the next one tries again.
+            Log::info('DAM share GIF: the animated copy could not be cached.', ['file_object' => $object->id]);
+
+            return response((string) file_get_contents($made), 200)->header('Content-Type', 'image/gif');
         } catch (\Throwable $e) {
             Log::info('DAM share GIF: libvips could not make the animated copy.', ['file_object' => $object->id, 'error' => $e->getMessage()]);
 
@@ -284,6 +282,48 @@ final class SharedFilePreview
             $local?->release();
             @unlink($output);
             @unlink($output.'.gif');
+        }
+    }
+
+    /**
+     * Streams a local file to `$destination` through a pending key, as LargeRasterPreviewService does, so a reader never
+     * sees a partial copy. True once the destination exists.
+     */
+    private static function publish(string $localPath, string $destination): bool
+    {
+        $storage = Storage::disk(Directory::getAssetDisk());
+        $pending = $destination.'.pending.'.Str::random(12);
+        $handle = fopen($localPath, 'rb');
+
+        if (! is_resource($handle)) {
+            return false;
+        }
+
+        try {
+            if (! $storage->put($pending, $handle)) {
+                return false;
+            }
+        } catch (\Throwable) {
+            return false;
+        } finally {
+            fclose($handle);
+        }
+
+        try {
+            if ($storage->exists($destination)) {
+                $storage->delete($pending);
+
+                return true;
+            }
+
+            if ($storage->move($pending, $destination)) {
+                return true;
+            }
+
+            // Another request may have published the same copy first.
+            return Storage::disk(Directory::getAssetDisk())->exists($destination);
+        } catch (\Throwable) {
+            return $storage->exists($destination);
         }
     }
 
