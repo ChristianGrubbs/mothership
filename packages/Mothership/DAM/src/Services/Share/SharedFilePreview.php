@@ -323,15 +323,25 @@ final class SharedFilePreview
             }
 
             // Another request may have published the same copy first.
-            return Storage::disk(Directory::getAssetDisk())->exists($destination);
+            return self::publishedBy(destination: $destination);
         } catch (\Throwable) {
-            return Storage::disk(Directory::getAssetDisk())->exists($destination);
+            return self::publishedBy(destination: $destination);
         } finally {
             try {
                 $storage->delete($pending);
             } catch (\Throwable) {
                 // Best effort: a leftover pending key is never served.
             }
+        }
+    }
+
+    /** Whether `$destination` exists; a storage error counts as no, so the caller sends its own copy. */
+    private static function publishedBy(string $destination): bool
+    {
+        try {
+            return Storage::disk(Directory::getAssetDisk())->exists($destination);
+        } catch (\Throwable) {
+            return false;
         }
     }
 

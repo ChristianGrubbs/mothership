@@ -712,9 +712,30 @@ it('PD8: serves the libvips copy when storage refuses it, and caches it on the n
     {
         public ?string $refuse = null;
 
+        private bool $failing = false;
+
         public function put($path, $contents, $options = [])
         {
+            if ($this->refuse === 'throw' && str_contains($path, '.pending.')) {
+                // The recovery probe that follows throws too.
+                $this->failing = true;
+
+                throw new RuntimeException('storage unavailable');
+            }
+
             return $this->refuse === 'put' && str_contains($path, '.pending.') ? false : parent::put($path, $contents, $options);
+        }
+
+        public function exists($path)
+        {
+            if ($this->failing) {
+                // Once: the request's recovery probe fails, and the test can read the store afterwards.
+                $this->failing = false;
+
+                throw new RuntimeException('storage unavailable');
+            }
+
+            return parent::exists($path);
         }
 
         public function move($from, $to)
@@ -752,7 +773,7 @@ it('PD8: serves the libvips copy when storage refuses it, and caches it on the n
         ->and(Storage::disk($name)->exists($cached))->toBeTrue()
         ->and(Storage::disk($name)->allFiles(dirname($cached)))->toBe([$cached])
         ->and($runs)->toBe(2);
-})->with(['staging write refused' => 'put', 'move refused' => 'move']);
+})->with(['staging write refused' => 'put', 'move refused' => 'move', 'storage throwing' => 'throw']);
 
 // Without libvips, a GIF source past the GD fallback's byte cap is never read into PHP: the guard refuses it by its
 // recorded size before the source stream is opened (the caller then answers with its placeholder).
