@@ -474,11 +474,6 @@ class FileController
                 return $path === null ? null : $this->getFileResponse($path, mimeType: 'image/jpeg');
             }
 
-            // A GIF is served as stored, as preview() does: resizing keeps only the first frame.
-            if ($this->contentMime(null, $object) === 'image/gif') {
-                return $this->deliverOriginal(null, $object, 'image/gif');
-            }
-
             $extension = $this->sourceExtension(null, $object);
 
             return $this->imageDerivative(

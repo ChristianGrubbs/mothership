@@ -621,3 +621,29 @@ it('PD8: serves an uncached still while libvips fails, then caches the animated 
 
     expect(Storage::disk(Directory::getAssetDisk())->exists($cached))->toBeTrue();
 });
+
+// A GIF small enough for GD whose frames carry no graphic control extension: Intervention refuses to split it, so the
+// share serves its first frame, uncached, and runs libvips again on the next request.
+it('PD8: serves an uncached first-frame still when GD cannot split a small GIF without control extensions', function () {
+    Process::fake(['*' => Process::result(output: '', errorOutput: 'no gifsave', exitCode: 1)]);
+    $decoder = new ImageManager(new Driver);
+    $bytes = "GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xFF\xFF\xFF"
+        ."\x2C\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00"
+        ."\x2C\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x4C\x01\x00".';';
+    $gif = Asset::factory()->create(['file_name' => 'bare.gif', 'extension' => 'gif', 'file_type' => 'image', 'mime_type' => 'image/gif', 'path' => 'assets/StackPreview/bare.gif']);
+    Storage::disk(Directory::getAssetDisk())->put($gif->path, $bytes);
+    $gif->markGraphContentChanged()->save();
+    $gif->directories()->attach($this->folder->id);
+    $open = Share::factory()->forAsset($gif->id)->create();
+    $url = route('dam.share.thumbnail', ['token' => $open->urlToken(), 'assetId' => $gif->id]);
+
+    foreach ([1, 2] as $pass) {
+        $still = stackPreviewBody($this->get($url)->assertOk());
+
+        expect(substr($still, 0, 6))->toBe('GIF89a', "#{$pass}")
+            ->and($decoder->decode($still)->count())->toBe(1, "#{$pass}")
+            ->and(Storage::disk(Directory::getAssetDisk())->exists(DerivativeImages::shareStill(hash('sha256', $bytes), 'thumbnail', 'gif')))->toBeFalse("#{$pass}");
+    }
+
+    Process::assertRanTimes(fn ($process): bool => $process->command[0] === 'vips', 2);
+});

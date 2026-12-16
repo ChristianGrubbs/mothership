@@ -194,7 +194,21 @@ final class SharedFilePreview
         // frame alone. The admin grid thumbnail of a GIF is a WebP still. Decoding every frame of a large animated GIF in
         // GD runs the worker out of memory (production's bundled GD counts each frame against memory_limit).
         $animate = $format === 'gif' && self::gifFitsGd($bytes);
-        $image = (new ImageManager(new Driver, decodeAnimation: $animate))->decode($bytes)->scaleDown(width: $maxSize);
+
+        try {
+            $image = (new ImageManager(new Driver, decodeAnimation: $animate))->decode($bytes);
+        } catch (\Throwable $e) {
+            if (! $animate) {
+                throw $e;
+            }
+
+            // Intervention's GIF splitter refuses frames that carry no graphic control extension; the first frame still decodes.
+            Log::info('DAM share GIF: GD could not decode every frame; serving the first.', ['file_object' => $object->id, 'error' => $e->getMessage()]);
+            $animate = false;
+            $image = (new ImageManager(new Driver, decodeAnimation: false))->decode($bytes);
+        }
+
+        $image = $image->scaleDown(width: $maxSize);
         $imageData = DerivativeImages::encodeFor($image, $format);
 
         // A one-frame stand-in for an animated GIF copy is served but never cached under the animated key, so the next
