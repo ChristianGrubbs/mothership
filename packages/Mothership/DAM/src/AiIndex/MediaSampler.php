@@ -234,7 +234,9 @@ class MediaSampler
         try {
             $edge = (int) config('ai-index.image_edge');
 
-            return (string) (new ImageManager(new Driver))->decode($bytes)->scaleDown(width: $edge, height: $edge)->encode(new JpegEncoder(quality: 85));
+            // First frame only: the gd_max_pixels bound is per frame, and decoding every frame of an animated GIF ran the
+            // 512 MB worker out of memory (an uncatchable fatal; 392 in one day, 2026-12-15). The JPEG holds one frame anyway.
+            return (string) (new ImageManager(new Driver, decodeAnimation: false))->decode($bytes)->scaleDown(width: $edge, height: $edge)->encode(new JpegEncoder(quality: 85));
         } catch (Throwable) {
             return null;
         }

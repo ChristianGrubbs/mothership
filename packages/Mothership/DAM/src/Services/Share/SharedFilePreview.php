@@ -182,12 +182,16 @@ final class SharedFilePreview
             fclose($stream);
         }
 
-        $image = (new ImageManager(new Driver))->decode($bytes)->scaleDown(width: $maxSize);
-        $imageData = DerivativeImages::encodeFor($image, $sourceExtension);
+        // The destination names the format. A share link's own GIF copy (`share-thumbnail.gif`, PD8) keeps its animation;
+        // the admin grid thumbnail of a GIF is a WebP still, so only its first frame is decoded (decoding every frame of a
+        // large animated GIF runs the worker out of memory).
+        $format = DerivativeImages::formatOf($destination);
+        $image = (new ImageManager(new Driver, decodeAnimation: $format === 'gif'))->decode($bytes)->scaleDown(width: $maxSize);
+        $imageData = DerivativeImages::encodeFor($image, $format);
 
         Storage::disk($disk)->put($destination, $imageData);
 
-        return response($imageData, 200)->header('Content-Type', DerivativeImages::contentType($sourceExtension));
+        return response($imageData, 200)->header('Content-Type', DerivativeImages::contentType($format));
     }
 
     /** WebP for a HEIF or a main TIFF. Stack TIFFs only use an existing picture in thumbnail(). */

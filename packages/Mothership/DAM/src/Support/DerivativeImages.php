@@ -20,8 +20,9 @@ use InvalidArgumentException;
  * that reuses an old Library path can never be served the old asset's derivative. The bytes of a sha never
  * change, so a derivative is only purged when its blob is reclaimed.
  *
- * Generated rasters are encoded as WebP; GIF (animation) and sources that are already WebP or AVIF keep their
- * format. The rule reads the source's extension (the asset's extension column), never a path.
+ * Generated rasters are encoded as WebP; GIF and sources that are already WebP or AVIF keep their format, except
+ * the grid thumbnail, which is always a still (a GIF's is WebP, see thumbnail()). The rule reads the source's
+ * extension (the asset's extension column), never a path.
  *
  * The older path-keyed mirrors `thumbnails/<asset path>` and `preview/<size>/<asset path>` are never read or
  * written any more; `dam:storage:reclaim` (StorageIntegrity::reclaim()) removes the files.
@@ -66,10 +67,33 @@ class DerivativeImages
         return self::directory($sha256).'/'.$recipe.'.'.$extension;
     }
 
-    /** The grid thumbnail of a blob whose asset has `$sourceExtension`. */
+    /**
+     * The grid thumbnail of a blob whose asset has `$sourceExtension`. It is always a still: a GIF's is its first frame
+     * as WebP. Decoding every frame of a large animated GIF in GD ran the 512 MB workers out of memory (an uncatchable
+     * fatal, so the tile was never cached and every Library view decoded it again), and an animated tile cost the
+     * browser about 70 times a still's bytes (2026-12-15).
+     */
     public static function thumbnail(string $sha256, string $sourceExtension): string
     {
-        return self::key($sha256, self::RECIPE_THUMBNAIL, self::outputExtension($sourceExtension));
+        $extension = self::outputExtension($sourceExtension);
+
+        return self::key($sha256, self::RECIPE_THUMBNAIL, $extension === 'gif' ? 'webp' : $extension);
+    }
+
+    /**
+     * The `v` a grid thumbnail URL carries for a blob: its sha, which names the bytes the thumbnail route may cache
+     * for good. A GIF's adds `-still`, so a browser that cached the animated tile under the bare sha (immutable, one
+     * year) asks again and gets the still.
+     */
+    public static function thumbnailVersion(string $sha256, string $sourceExtension): string
+    {
+        return self::normalizeExtension($sourceExtension) === 'gif' ? $sha256.'-still' : $sha256;
+    }
+
+    /** The format extension of an existing derivative path (`thumbnail.webp` → `webp`): what its bytes are encoded as. */
+    public static function formatOf(string $derivativePath): string
+    {
+        return self::normalizeExtension(pathinfo($derivativePath, PATHINFO_EXTENSION));
     }
 
     /** A bounded preview (`preview-<size>`) of a blob whose asset has `$sourceExtension`. */

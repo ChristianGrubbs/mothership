@@ -492,6 +492,11 @@ class FileController
                 return $path === null ? null : $this->getFileResponse($path, mimeType: 'image/jpeg');
             }
 
+            // A GIF is served as stored, as preview() does: resizing keeps only the first frame.
+            if ($this->contentMime(null, $object) === 'image/gif') {
+                return $this->deliverOriginal(null, $object, 'image/gif');
+            }
+
             $extension = $this->sourceExtension(null, $object);
 
             return $this->imageDerivative(
@@ -708,9 +713,10 @@ class FileController
         if ($kind === 'raster') {
             $extension = $this->sourceExtension($asset, $object);
 
-            // The derivative is keyed by the original's sha, which is also the URL's `v`: a client that already holds
-            // those bytes is answered 304 here, before any staging or decoding (authorization above has already passed).
-            $version = $this->requestedVersion($object->sha256);
+            // The derivative is keyed by the original's sha, which is also the URL's `v` (a GIF's carries `-still`): a client
+            // that already holds those bytes is answered 304 here, before any staging or decoding (authorization above has
+            // already passed).
+            $version = $this->requestedVersion(DerivativeImages::thumbnailVersion($object->sha256, $extension));
 
             if ($version !== null && ($notModified = $this->notModifiedByVersion($version)) !== null) {
                 return $notModified;
@@ -756,7 +762,9 @@ class FileController
     private function imageDerivative(FileObject $object, string $destination, string $sourceExtension, int $maxSize, ?string $version = null)
     {
         $disk = Directory::getAssetDisk();
-        $mimeType = DerivativeImages::contentType($sourceExtension);
+        // The destination names the format (a GIF's grid thumbnail is a WebP still), so it, not the source, picks the encoder.
+        $format = DerivativeImages::formatOf($destination);
+        $mimeType = DerivativeImages::contentType($format);
 
         if (Storage::disk($disk)->exists($destination)) {
             return $this->getFileResponse($destination, $disk, $mimeType, version: $version);
@@ -791,7 +799,7 @@ class FileController
             $local->release();
         }
 
-        $imageData = DerivativeImages::encodeFor($this->resizeImage($bytes, $maxSize), $sourceExtension);
+        $imageData = DerivativeImages::encodeFor($this->resizeImage($bytes, $maxSize), $format);
 
         Storage::disk($disk)->put($destination, $imageData);
 
@@ -1019,7 +1027,9 @@ class FileController
 
     private function resizeImage($file, $width)
     {
-        $manager = new ImageManager(new Driver);
+        // First frame only: production's bundled GD counts every decoded frame against PHP's memory_limit, so an 8 MB,
+        // 99-frame GIF needed more than the 512 MB worker (2026-12-15). Animation is served as stored, never re-encoded.
+        $manager = new ImageManager(new Driver, decodeAnimation: false);
 
         return $manager->decode($file)->scale(width: $width);
     }

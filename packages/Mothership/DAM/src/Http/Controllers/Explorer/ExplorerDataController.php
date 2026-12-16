@@ -37,6 +37,7 @@ use Mothership\DAM\Services\Organization\VisibleAssets;
 use Mothership\DAM\Services\RoleBuilder;
 use Mothership\DAM\Services\VideoProxyStatus;
 use Mothership\DAM\Support\AdobeFormats;
+use Mothership\DAM\Support\DerivativeImages;
 use Mothership\DAM\Support\SearchTerms;
 
 class ExplorerDataController extends Controller
@@ -505,7 +506,7 @@ class ExplorerDataController extends Controller
                             $generated !== ''        => basename(dirname($generated)),
                             // A plain raster has no recorded thumbnail: its derivative is keyed by the original's
                             // sha, so that sha names the bytes and lets the thumbnail route cache them for good.
-                            default                  => is_string($asset->checksum) && $asset->checksum !== '' ? $asset->checksum : null,
+                            default                  => is_string($asset->checksum) && $asset->checksum !== '' ? DerivativeImages::thumbnailVersion($asset->checksum, (string) $asset->extension) : null,
                         },
                     ])
                     : '';

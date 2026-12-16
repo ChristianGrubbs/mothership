@@ -3,6 +3,8 @@
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Intervention\Image\Drivers\Gd\Driver;
+use Intervention\Image\ImageManager;
 use Mothership\DAM\Http\Controllers\FileController;
 use Mothership\DAM\Models\Asset;
 use Mothership\DAM\Models\Directory;
@@ -10,6 +12,7 @@ use Mothership\DAM\Models\Share;
 use Mothership\DAM\Services\AssetDeletionService;
 use Mothership\DAM\Services\ContentStore;
 use Mothership\DAM\Support\DerivativeImages;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 beforeEach(function () {
     $this->loginAsAdmin();
@@ -171,7 +174,10 @@ it('keys derivatives by content under derivatives/<sha[0:2]>/<sha>/<recipe>.<ext
     $base = 'derivatives/'.substr($sha, 0, 2).'/'.$sha.'/';
 
     expect(DerivativeImages::thumbnail($sha, 'PNG'))->toBe($base.'thumbnail.webp')
-        ->and(DerivativeImages::thumbnail($sha, 'gif'))->toBe($base.'thumbnail.gif')
+        ->and(DerivativeImages::thumbnail($sha, 'gif'))->toBe($base.'thumbnail.webp')
+        ->and(DerivativeImages::preview($sha, 1920, 'gif'))->toBe($base.'preview-1920.gif')
+        ->and(DerivativeImages::thumbnailVersion($sha, 'GIF'))->toBe($sha.'-still')
+        ->and(DerivativeImages::thumbnailVersion($sha, 'png'))->toBe($sha)
         ->and(DerivativeImages::preview($sha, 300, 'avif'))->toBe($base.'preview-300.avif')
         ->and(DerivativeImages::preview($sha, 300, 'jpg'))->toBe($base.'preview-300.webp')
         ->and(DerivativeImages::poster($sha))->toBe($base.'poster.jpg')
@@ -205,7 +211,8 @@ it('generates WebP thumbnails and previews at the sha-keyed path', function (str
     'JPEG thumbnail' => ['thumbnail', 'jpg'],
 ]);
 
-it('keeps GIF and already-WebP sources in their own format', function (string $format, string $mime) {
+// A GIF's grid thumbnail is a WebP still (the next test).
+it('keeps already-WebP sources in their own format', function (string $format, string $mime) {
     $storage = Storage::disk(Directory::getAssetDisk());
     $path = 'assets/Root/kept.'.$format;
     [, $sha] = derivativeAsset($path, derivativeFixture($format));
@@ -219,9 +226,36 @@ it('keeps GIF and already-WebP sources in their own format', function (string $f
     expect(getimagesizefromstring($storage->get($destination))['mime'])->toBe($mime)
         ->and($response->headers->get('Content-Type'))->toBe($mime);
 })->with([
-    'gif'  => ['gif', 'image/gif'],
     'webp' => ['webp', 'image/webp'],
 ]);
+
+it('thumbnails an animated GIF as its first frame in a WebP still, immutable only under the -still version', function () {
+    $storage = Storage::disk(Directory::getAssetDisk());
+    // Two 1x1 frames: black, then white.
+    $frame = fn (string $pixels): string => "\x21\xF9\x04\x00\x0A\x00\x00\x00"."\x2C\x00\x00\x00\x00\x01\x00\x01\x00\x00".$pixels;
+    $bytes = "GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xFF\xFF\xFF\x21\xFF\x0BNETSCAPE2.0\x03\x01\x00\x00\x00"
+        .$frame("\x02\x02\x44\x01\x00").$frame("\x02\x02\x4C\x01\x00").';';
+    $decoder = new ImageManager(new Driver);
+    expect($decoder->decode($bytes)->count())->toBe(2);
+
+    [$asset, $sha] = derivativeAsset('assets/Root/spin.gif', $bytes);
+    // What an earlier release cached for this blob: an animated GIF tile, never served again.
+    $storage->put(DerivativeImages::key($sha, DerivativeImages::RECIPE_THUMBNAIL, 'gif'), $bytes);
+
+    foreach ([$sha.'-still' => true, $sha => false] as $version => $immutable) {
+        request()->merge(['path' => $asset->path, 'v' => $version]);
+        $response = (new FileController)->thumbnail();
+        $body = $response instanceof BinaryFileResponse ? (string) file_get_contents($response->getFile()->getPathname()) : (string) $response->getContent();
+
+        expect(substr($body, 8, 4))->toBe('WEBP', "v={$version}")
+            ->and((string) $response->headers->get('Content-Type'))->toStartWith('image/webp')
+            ->and($decoder->decode($body)->count())->toBe(1)
+            ->and(imagecolorat(imagecreatefromstring($body), 0, 0) & 0xFF)->toBeLessThan(64, 'the first (black) frame')
+            ->and($response->headers->hasCacheControlDirective('immutable'))->toBe($immutable, "v={$version}");
+    }
+
+    $storage->assertExists(DerivativeImages::thumbnail($sha, 'gif'));
+});
 
 it('shares one derivative between assets that share a blob', function () {
     $storage = Storage::disk(Directory::getAssetDisk());
