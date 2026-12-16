@@ -193,6 +193,12 @@ final class SharedFilePreview
         // Every frame is decoded in GD only for a GIF copy small enough to hold (libvips unavailable); otherwise the first
         // frame alone. The admin grid thumbnail of a GIF is a WebP still. Decoding every frame of a large animated GIF in
         // GD runs the worker out of memory (production's bundled GD counts each frame against memory_limit).
+        // Even the first frame of a GIF is held whole by GD before it is resized: past GD_STILL_BYTES the caller's placeholder
+        // answers instead.
+        if ($format === 'gif' && ! self::gifStillFitsGd($bytes)) {
+            throw new \RuntimeException('GIF canvas too large to decode in PHP without libvips.');
+        }
+
         $animate = $format === 'gif' && self::gifFitsGd($bytes);
 
         try {
@@ -208,7 +214,8 @@ final class SharedFilePreview
             $image = (new ImageManager(new Driver, decodeAnimation: false))->decode($bytes);
         }
 
-        $image = $image->scaleDown(width: $maxSize);
+        // A GIF copy is bounded on both sides, as `vips thumbnail` bounds it; other share stills keep their width-only bound.
+        $image = $format === 'gif' ? $image->scaleDown(width: $maxSize, height: $maxSize) : $image->scaleDown(width: $maxSize);
         $imageData = DerivativeImages::encodeFor($image, $format);
 
         // A one-frame stand-in for an animated GIF copy is served but never cached under the animated key, so the next
@@ -222,6 +229,9 @@ final class SharedFilePreview
 
     /** GD holds about five bytes a pixel per frame; above this the animation is not decoded in PHP. */
     private const GD_ANIMATION_BYTES = 64 * 1024 * 1024;
+
+    /** Above this even one frame (five bytes a pixel) is not decoded in PHP: half the 512 MB worker. */
+    private const GD_STILL_BYTES = 256 * 1024 * 1024;
 
     /**
      * An animated GIF copy at most `$maxSize` on its long side, made by `vips thumbnail` with every frame (`[n=-1]`), or
@@ -277,6 +287,14 @@ final class SharedFilePreview
         $frames = self::gifFrameCount(bytes: $bytes, stopAfter: $maxFrames);
 
         return $frames !== null && $frames >= 1 && $frames <= $maxFrames;
+    }
+
+    /** Whether GD can hold one frame of these GIF bytes: the canvas at five bytes a pixel within GD_STILL_BYTES. */
+    private static function gifStillFitsGd(string $bytes): bool
+    {
+        $size = @getimagesizefromstring($bytes);
+
+        return is_array($size) && (int) $size[0] * (int) $size[1] * 5 <= self::GD_STILL_BYTES;
     }
 
     /**

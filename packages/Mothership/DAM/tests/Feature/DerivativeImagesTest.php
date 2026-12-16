@@ -231,16 +231,17 @@ it('keeps already-WebP sources in their own format', function (string $format, s
     'webp' => ['webp', 'image/webp'],
 ]);
 
-it('thumbnails an animated GIF as its first frame in a WebP still, immutable only under the -still version', function () {
+// Two 1x1 frames, black then white. Frames without a graphic control extension are refused by Intervention's animation
+// decoder, so that fixture fails outright if every frame is decoded again.
+it('thumbnails an animated GIF as its first frame in a WebP still, immutable only under the -still version', function (bool $controlExtensions) {
     $storage = Storage::disk(Directory::getAssetDisk());
-    // Two 1x1 frames: black, then white.
-    $frame = fn (string $pixels): string => "\x21\xF9\x04\x00\x0A\x00\x00\x00"."\x2C\x00\x00\x00\x00\x01\x00\x01\x00\x00".$pixels;
+    $gce = $controlExtensions ? "\x21\xF9\x04\x00\x0A\x00\x00\x00" : '';
+    $frame = fn (string $pixels): string => $gce."\x2C\x00\x00\x00\x00\x01\x00\x01\x00\x00".$pixels;
     $bytes = "GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xFF\xFF\xFF\x21\xFF\x0BNETSCAPE2.0\x03\x01\x00\x00\x00"
         .$frame("\x02\x02\x44\x01\x00").$frame("\x02\x02\x4C\x01\x00").';';
     $decoder = new ImageManager(new Driver);
-    expect($decoder->decode($bytes)->count())->toBe(2);
 
-    [$asset, $sha] = derivativeAsset('assets/Root/spin.gif', $bytes);
+    [$asset, $sha] = derivativeAsset('assets/Root/spin-'.($controlExtensions ? 'gce' : 'bare').'.gif', $bytes);
     // What an earlier release cached for this blob: an animated GIF tile, never served again.
     $storage->put(DerivativeImages::key($sha, DerivativeImages::RECIPE_THUMBNAIL, 'gif'), $bytes);
 
@@ -257,7 +258,7 @@ it('thumbnails an animated GIF as its first frame in a WebP still, immutable onl
     }
 
     $storage->assertExists(DerivativeImages::thumbnail($sha, 'gif'));
-});
+})->with(['with control extensions' => true, 'without control extensions' => false]);
 
 // The Explorer listing and the thumbnail route read the source type the same way: a GIF named without a suffix, whose
 // asset row says only octet-stream, is known as a GIF by its stored file object on both sides.

@@ -45,9 +45,12 @@ it('scales an image over the pixel budget out of process with ffmpeg', function 
 });
 
 // Every frame of an animated GIF decoded in production's bundled GD ran the 512 MB worker out of memory (2026-12-15).
-it('samples only the first frame of an animated GIF', function () {
+// Frames without a graphic control extension are refused by Intervention's animation decoder, so that fixture fails
+// outright if every frame is decoded again.
+it('samples only the first frame of an animated GIF', function (bool $controlExtensions) {
     config(['ai-index.gd_max_pixels' => 1_000_000]);
-    $frame = fn (string $pixels): string => "\x21\xF9\x04\x00\x0A\x00\x00\x00"."\x2C\x00\x00\x00\x00\x01\x00\x01\x00\x00".$pixels;
+    $gce = $controlExtensions ? "\x21\xF9\x04\x00\x0A\x00\x00\x00" : '';
+    $frame = fn (string $pixels): string => $gce."\x2C\x00\x00\x00\x00\x01\x00\x01\x00\x00".$pixels;
     $path = tempnam(sys_get_temp_dir(), 'damai_gif_').'.gif';
     file_put_contents($path, "GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xFF\xFF\xFF\x21\xFF\x0BNETSCAPE2.0\x03\x01\x00\x00\x00"
         .$frame("\x02\x02\x44\x01\x00").$frame("\x02\x02\x4C\x01\x00").';');
@@ -62,4 +65,4 @@ it('samples only the first frame of an animated GIF', function () {
     expect($frames)->toHaveCount(1)
         ->and(getimagesizefromstring($frames[0])['mime'])->toBe('image/jpeg')
         ->and(imagecolorat(imagecreatefromstring($frames[0]), 0, 0) & 0xFF)->toBeLessThan(64, 'the first (black) frame');
-});
+})->with(['with control extensions' => true, 'without control extensions' => false]);

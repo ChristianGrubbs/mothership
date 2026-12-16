@@ -647,3 +647,35 @@ it('PD8: serves an uncached first-frame still when GD cannot split a small GIF w
 
     Process::assertRanTimes(fn ($process): bool => $process->command[0] === 'vips', 2);
 });
+
+// Without libvips, a GIF copy is bounded on both sides as `vips thumbnail` bounds it, and a canvas too large for even one
+// frame in GD is never decoded: the link answers with its placeholder.
+it('PD8: without libvips, bounds a portrait GIF copy on both sides and never decodes an oversized canvas', function () {
+    Process::fake(['*' => Process::result(output: '', errorOutput: 'no gifsave', exitCode: 1)]);
+    $frame = fn (string $pixels): string => "\x21\xF9\x04\x00\x0A\x00\x00\x00"."\x2C\x00\x00\x00\x00\x01\x00\x01\x00\x00".$pixels;
+    $frames = "\x21\xFF\x0BNETSCAPE2.0\x03\x01\x00\x00\x00".$frame("\x02\x02\x44\x01\x00").$frame("\x02\x02\x4C\x01\x00").';';
+    $thumbnail = function (string $name, string $bytes) {
+        $gif = Asset::factory()->create(['file_name' => $name, 'extension' => 'gif', 'file_type' => 'image', 'mime_type' => 'image/gif', 'path' => 'assets/StackPreview/'.$name]);
+        Storage::disk(Directory::getAssetDisk())->put($gif->path, $bytes);
+        $gif->markGraphContentChanged()->save();
+        $gif->directories()->attach($this->folder->id);
+        $open = Share::factory()->forAsset($gif->id)->create();
+
+        return $this->get(route('dam.share.thumbnail', ['token' => $open->urlToken(), 'assetId' => $gif->id]));
+    };
+
+    // A 200 x 600 GIF.
+    ob_start();
+    imagegif(imagecreatetruecolor(200, 600));
+    $portrait = stackPreviewBody($thumbnail('tall.gif', (string) ob_get_clean())->assertOk());
+    $size = getimagesizefromstring($portrait);
+
+    expect(substr($portrait, 0, 3))->toBe('GIF')
+        ->and([$size[0], $size[1]])->toBe([100, 300]);
+
+    // An 8000 x 8000 canvas: one frame at five bytes a pixel is 320 MB. The placeholder answers (404 here, where the
+    // placeholder SVG is not published), never a decoded copy.
+    $oversized = $thumbnail('huge.gif', "GIF89a\x40\x1F\x40\x1F\x80\x00\x00\x00\x00\x00\xFF\xFF\xFF".$frames);
+
+    expect($oversized->status() === 404 || ! str_starts_with(stackPreviewBody($oversized), 'GIF'))->toBeTrue();
+});
