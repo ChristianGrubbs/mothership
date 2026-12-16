@@ -26,6 +26,7 @@ use Mothership\DAM\Support\DerivativeImages;
 use Mothership\DAM\Support\PdfPoster;
 use Mothership\DAM\Support\PreviewKinds;
 use Mothership\DAM\Support\StackFileThumbnail;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\HeaderUtils;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -251,11 +252,12 @@ final class SharedFilePreview
     {
         $local = null;
         $output = tempnam(sys_get_temp_dir(), 'dam_share_gif_');
+        $made = $output.'.gif';
+        $handedOff = false;
 
         try {
             $local = $this->contentStore->localPath($object, 'gif');
-            $result = Process::timeout(120)->run(['vips', 'thumbnail', $local->path.'[n=-1]', $output.'.gif', (string) $maxSize, '--height', (string) $maxSize, '--size', 'down']);
-            $made = $output.'.gif';
+            $result = Process::timeout(120)->run(['vips', 'thumbnail', $local->path.'[n=-1]', $made, (string) $maxSize, '--height', (string) $maxSize, '--size', 'down']);
 
             $info = is_file($made) ? @getimagesize($made) : false;
 
@@ -270,10 +272,13 @@ final class SharedFilePreview
                 return $this->storedFile($destination, 'image/gif');
             }
 
-            // Storage refused the copy: this request still gets it, and the next one tries again.
+            // Storage refused the copy: this request still gets it, sent from the temporary file (deleted once sent), and
+            // the next request tries again.
             Log::info('DAM share GIF: the animated copy could not be cached.', ['file_object' => $object->id]);
+            $response = (new BinaryFileResponse($made, 200, ['Content-Type' => 'image/gif']))->deleteFileAfterSend();
+            $handedOff = true;
 
-            return response((string) file_get_contents($made), 200)->header('Content-Type', 'image/gif');
+            return $response;
         } catch (\Throwable $e) {
             Log::info('DAM share GIF: libvips could not make the animated copy.', ['file_object' => $object->id, 'error' => $e->getMessage()]);
 
@@ -281,13 +286,16 @@ final class SharedFilePreview
         } finally {
             $local?->release();
             @unlink($output);
-            @unlink($output.'.gif');
+
+            if (! $handedOff) {
+                @unlink($made);
+            }
         }
     }
 
     /**
      * Streams a local file to `$destination` through a pending key, as LargeRasterPreviewService does, so a reader never
-     * sees a partial copy. True once the destination exists.
+     * sees a partial copy. True once the destination exists. The pending key is removed whatever happens.
      */
     private static function publish(string $localPath, string $destination): bool
     {
@@ -300,30 +308,30 @@ final class SharedFilePreview
         }
 
         try {
-            if (! $storage->put($pending, $handle)) {
+            try {
+                $staged = $storage->put($pending, $handle);
+            } finally {
+                fclose($handle);
+            }
+
+            if (! $staged) {
                 return false;
             }
-        } catch (\Throwable) {
-            return false;
-        } finally {
-            fclose($handle);
-        }
 
-        try {
-            if ($storage->exists($destination)) {
-                $storage->delete($pending);
-
-                return true;
-            }
-
-            if ($storage->move($pending, $destination)) {
+            if ($storage->exists($destination) || $storage->move($pending, $destination)) {
                 return true;
             }
 
             // Another request may have published the same copy first.
             return Storage::disk(Directory::getAssetDisk())->exists($destination);
         } catch (\Throwable) {
-            return $storage->exists($destination);
+            return Storage::disk(Directory::getAssetDisk())->exists($destination);
+        } finally {
+            try {
+                $storage->delete($pending);
+            } catch (\Throwable) {
+                // Best effort: a leftover pending key is never served.
+            }
         }
     }
 

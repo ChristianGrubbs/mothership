@@ -18,6 +18,8 @@ use Mothership\DAM\Models\AssetFile;
 use Mothership\DAM\Models\Directory;
 use Mothership\DAM\Models\FileObject;
 use Mothership\DAM\Models\Share;
+use Mothership\DAM\Services\ContentStore;
+use Mothership\DAM\Services\Share\SharedFilePreview;
 use Mothership\DAM\Services\Share\SharedFiles;
 use Mothership\DAM\Support\DerivativeImages;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
@@ -693,9 +695,10 @@ it('PD8: without libvips, bounds a portrait GIF copy on both sides and never dec
     expect(Storage::disk(Directory::getAssetDisk())->exists(DerivativeImages::shareStill(hash('sha256', $huge), 'thumbnail', 'gif')))->toBeFalse();
 });
 
-// The animated copy goes to storage through a pending key. When storage refuses it, the cold request is still answered
-// with the copy libvips made, nothing is cached, and the next request runs libvips again and caches it.
-it('PD8: serves the libvips copy when storage refuses it, and caches it on the next request', function () {
+// The animated copy goes to storage through a pending key. When storage refuses it (the staging write or the move into
+// place), the cold request is still answered with the copy libvips made, sent from its temporary file, which is deleted
+// once sent; no pending key is left behind, and the next request runs libvips again and caches the copy.
+it('PD8: serves the libvips copy when storage refuses it, and caches it on the next request', function (string $refused) {
     $runs = 0;
     Process::fake(function (PendingProcess $process) use (&$runs) {
         $runs++;
@@ -707,17 +710,22 @@ it('PD8: serves the libvips copy when storage refuses it, and caches it on the n
     $fake = Storage::disk($name);
     $refusing = new class($fake->getDriver(), $fake->getAdapter(), $fake->getConfig()) extends FilesystemAdapter
     {
-        public bool $refuse = true;
+        public ?string $refuse = null;
 
         public function put($path, $contents, $options = [])
         {
-            return $this->refuse && str_contains($path, '.pending.') ? false : parent::put($path, $contents, $options);
+            return $this->refuse === 'put' && str_contains($path, '.pending.') ? false : parent::put($path, $contents, $options);
+        }
+
+        public function move($from, $to)
+        {
+            return $this->refuse === 'move' ? false : parent::move($from, $to);
         }
     };
     Storage::set($name, $refusing);
 
-    $bytes = stackPreviewAnimatedGif().'-refused';
-    $gif = Asset::factory()->create(['file_name' => 'refused.gif', 'extension' => 'gif', 'file_type' => 'image', 'mime_type' => 'image/gif', 'path' => 'assets/StackPreview/refused.gif']);
+    $bytes = stackPreviewAnimatedGif().'-refused-'.$refused;
+    $gif = Asset::factory()->create(['file_name' => "refused-{$refused}.gif", 'extension' => 'gif', 'file_type' => 'image', 'mime_type' => 'image/gif', 'path' => "assets/StackPreview/refused-{$refused}.gif"]);
     Storage::disk($name)->put($gif->path, $bytes);
     $gif->markGraphContentChanged()->save();
     $gif->directories()->attach($this->folder->id);
@@ -725,30 +733,39 @@ it('PD8: serves the libvips copy when storage refuses it, and caches it on the n
     $url = route('dam.share.thumbnail', ['token' => $open->urlToken(), 'assetId' => $gif->id]);
     $cached = DerivativeImages::shareStill(hash('sha256', $bytes), 'thumbnail', 'gif');
 
-    expect(stackPreviewBody($this->get($url)->assertOk()))->toBe(stackPreviewAnimatedGif())
+    $refusing->refuse = $refused;
+    $cold = $this->get($url)->assertOk()->baseResponse;
+    expect($cold)->toBeInstanceOf(BinaryFileResponse::class);
+    $temporary = $cold->getFile()->getPathname();
+    ob_start();
+    $cold->sendContent();
+    $sent = (string) ob_get_clean();
+
+    expect($sent)->toBe(stackPreviewAnimatedGif())
+        ->and(file_exists($temporary))->toBeFalse()
         ->and(Storage::disk($name)->exists($cached))->toBeFalse()
         ->and(Storage::disk($name)->allFiles(dirname($cached)))->toBe([]);
 
-    $refusing->refuse = false;
+    $refusing->refuse = null;
 
     expect(stackPreviewBody($this->get($url)->assertOk()))->toBe(stackPreviewAnimatedGif())
         ->and(Storage::disk($name)->exists($cached))->toBeTrue()
+        ->and(Storage::disk($name)->allFiles(dirname($cached)))->toBe([$cached])
         ->and($runs)->toBe(2);
-});
+})->with(['staging write refused' => 'put', 'move refused' => 'move']);
 
-// Without libvips, a GIF source past the GD fallback's byte cap is never read into PHP: the placeholder answers.
+// Without libvips, a GIF source past the GD fallback's byte cap is never read into PHP: the guard refuses it by its
+// recorded size before the source stream is opened (the caller then answers with its placeholder).
 it('PD8: without libvips, never reads a GIF source over the byte cap', function () {
     Process::fake(['*' => Process::result(output: '', errorOutput: 'no gifsave', exitCode: 1)]);
-    $bytes = stackPreviewAnimatedGif().'-large';
-    $gif = Asset::factory()->create(['file_name' => 'heavy.gif', 'extension' => 'gif', 'file_type' => 'image', 'mime_type' => 'image/gif', 'path' => 'assets/StackPreview/heavy.gif']);
-    Storage::disk(Directory::getAssetDisk())->put($gif->path, $bytes);
-    $gif->markGraphContentChanged()->save();
-    $gif->directories()->attach($this->folder->id);
-    // The size the library recorded for the blob, one byte over 128 MB.
-    FileObject::query()->where('sha256', hash('sha256', $bytes))->update(['size' => 128 * 1024 * 1024 + 1]);
-    $open = Share::factory()->forAsset($gif->id)->create();
+    $object = new FileObject(['sha256' => str_repeat('a', 64), 'mime_type' => 'image/gif', 'size' => 128 * 1024 * 1024 + 1]);
+    $destination = DerivativeImages::shareStill(str_repeat('a', 64), 'thumbnail', 'gif');
+    $store = Mockery::mock(ContentStore::class);
+    $store->shouldReceive('localPath')->andThrow(new RuntimeException('no local copy'));
+    $store->shouldNotReceive('open');
+    app()->instance(ContentStore::class, $store);
 
-    $this->get(route('dam.share.thumbnail', ['token' => $open->urlToken(), 'assetId' => $gif->id]))->assertNotFound();
-
-    expect(Storage::disk(Directory::getAssetDisk())->exists(DerivativeImages::shareStill(hash('sha256', $bytes), 'thumbnail', 'gif')))->toBeFalse();
+    expect(fn () => app(SharedFilePreview::class)->derivative(object: $object, destination: $destination, sourceExtension: 'gif', maxSize: 300))
+        ->toThrow(RuntimeException::class, 'GIF too large to read in PHP without libvips.');
+    expect(Storage::disk(Directory::getAssetDisk())->exists($destination))->toBeFalse();
 });
