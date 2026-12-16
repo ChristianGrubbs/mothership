@@ -2,6 +2,7 @@
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Process\PendingProcess;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -570,4 +571,53 @@ it('PD8: without libvips, keeps a small GIF thumbnail animated and makes a large
     }
 
     Process::assertRan(fn ($process): bool => $process->command[0] === 'vips' && str_ends_with($process->command[2], '[n=-1]'));
+});
+
+// The GD budget counts every frame, found by the GIF's image descriptors: graphic control extensions are optional, so a
+// many-frame GIF without them is still over budget. A one-frame stand-in for the animated copy is never cached, so the
+// next request runs libvips again; libvips' animated copy is cached and read back without running it again.
+it('PD8: serves an uncached still while libvips fails, then caches the animated copy libvips makes', function () {
+    $runs = 0;
+    $vipsWorks = false;
+    Process::fake(function (PendingProcess $process) use (&$runs, &$vipsWorks) {
+        $runs++;
+
+        if (! $vipsWorks) {
+            return Process::result(output: '', errorOutput: 'no gifsave', exitCode: 1);
+        }
+
+        file_put_contents($process->command[3], stackPreviewAnimatedGif());
+
+        return Process::result();
+    });
+    $decoder = new ImageManager(new Driver);
+    // 20 frames with no graphic control extension on a 1000 x 1000 canvas: 1000 x 1000 x 20 x 5 bytes is past the budget.
+    $bytes = "GIF89a\xE8\x03\xE8\x03\x80\x00\x00\x00\x00\x00\xFF\xFF\xFF"
+        .str_repeat("\x2C\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00", 20).';';
+    $gif = Asset::factory()->create(['file_name' => 'many.gif', 'extension' => 'gif', 'file_type' => 'image', 'mime_type' => 'image/gif', 'path' => 'assets/StackPreview/many.gif']);
+    Storage::disk(Directory::getAssetDisk())->put($gif->path, $bytes);
+    $gif->markGraphContentChanged()->save();
+    $gif->directories()->attach($this->folder->id);
+    $open = Share::factory()->forAsset($gif->id)->create();
+    $url = route('dam.share.thumbnail', ['token' => $open->urlToken(), 'assetId' => $gif->id]);
+    $cached = DerivativeImages::shareStill(hash('sha256', $bytes), 'thumbnail', 'gif');
+
+    $still = stackPreviewBody($this->get($url)->assertOk());
+
+    expect(substr($still, 0, 6))->toBe('GIF89a')
+        ->and($decoder->decode($still)->count())->toBe(1)
+        ->and(Storage::disk(Directory::getAssetDisk())->exists($cached))->toBeFalse()
+        ->and($runs)->toBe(1);
+
+    $vipsWorks = true;
+
+    foreach (['cold', 'warm'] as $pass) {
+        $animated = stackPreviewBody($this->get($url)->assertOk());
+
+        expect($animated)->toBe(stackPreviewAnimatedGif(), $pass)
+            ->and($decoder->decode($animated)->count())->toBe(2, $pass)
+            ->and($runs)->toBe(2, $pass);
+    }
+
+    expect(Storage::disk(Directory::getAssetDisk())->exists($cached))->toBeTrue();
 });

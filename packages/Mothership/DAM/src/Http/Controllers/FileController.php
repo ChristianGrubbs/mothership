@@ -163,28 +163,10 @@ class FileController
             ?? 'application/octet-stream';
     }
 
-    /** The source's type for tools and the derivative kept-format rule: the asset's extension, then the MIME. */
+    /** The source's type for tools and the derivative kept-format rule: DerivativeImages::sourceExtension(). */
     private function sourceExtension(?Asset $asset, FileObject $object): string
     {
-        $extension = strtolower(trim((string) $asset?->extension));
-        $mime = strtolower(trim(explode(';', (string) ($object->mime_type ?: $asset?->mime_type))[0]));
-
-        // The uploader can sniff TIFF bytes even when the supplied name ends in GIF or AVIF.
-        // Those suffixes would otherwise make the derivative path and response claim that format.
-        if (in_array($extension, ['gif', 'avif'], true)) {
-            $kind = StackFileThumbnail::kind($mime, $asset?->file_name);
-            if (in_array($kind, [StackFileThumbnail::KIND_TIFF, StackFileThumbnail::KIND_HEIF], true)) {
-                return 'webp';
-            }
-        }
-
-        if ($extension !== '') {
-            return $extension;
-        }
-
-        return $mime !== '' && $mime !== 'application/octet-stream'
-            ? (MimeTypes::getDefault()->getExtensions($mime)[0] ?? '')
-            : '';
+        return DerivativeImages::sourceExtension(extension: $asset?->extension, mimeType: $object->mime_type ?: $asset?->mime_type, fileName: $asset?->file_name);
     }
 
     /** 'raster' for a GD/vips-decodable image, 'svg', or null for anything else. */

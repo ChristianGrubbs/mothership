@@ -259,6 +259,28 @@ it('thumbnails an animated GIF as its first frame in a WebP still, immutable onl
     $storage->assertExists(DerivativeImages::thumbnail($sha, 'gif'));
 });
 
+// The Explorer listing and the thumbnail route read the source type the same way: a GIF named without a suffix, whose
+// asset row says only octet-stream, is known as a GIF by its stored file object on both sides.
+it('lists a suffixless GIF with the -still version its thumbnail route serves immutably', function () {
+    $bytes = derivativeFixture('gif');
+    [$asset, $sha] = derivativeAsset('assets/Root/spin', $bytes);
+    $asset->forceFill(['extension' => '', 'mime_type' => 'application/octet-stream', 'file_type' => 'image'])->saveQuietly();
+    app(ContentStore::class)->current($asset)->forceFill(['mime_type' => 'image/gif'])->save();
+    $folder = Directory::create(['name' => 'Suffixless '.uniqid()]);
+    $asset->directories()->attach($folder->id);
+
+    $row = collect($this->getJson('/admin/dam/explorer/data?directory_id='.$folder->id)->assertOk()->json('assets'))->firstWhere('id', $asset->id);
+    parse_str((string) parse_url($row['path'], PHP_URL_QUERY), $query);
+
+    expect($query['v'] ?? null)->toBe($sha.'-still')
+        ->and($row)->not->toHaveKey('object_mime_type');
+
+    $response = $this->get($row['path'])->assertOk();
+
+    expect((string) $response->headers->get('Content-Type'))->toStartWith('image/webp')
+        ->and($response->headers->hasCacheControlDirective('immutable'))->toBeTrue();
+});
+
 it('shares one derivative between assets that share a blob', function () {
     $storage = Storage::disk(Directory::getAssetDisk());
     $bytes = derivativeFixture('png');

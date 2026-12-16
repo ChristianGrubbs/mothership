@@ -193,10 +193,15 @@ final class SharedFilePreview
         // Every frame is decoded in GD only for a GIF copy small enough to hold (libvips unavailable); otherwise the first
         // frame alone. The admin grid thumbnail of a GIF is a WebP still. Decoding every frame of a large animated GIF in
         // GD runs the worker out of memory (production's bundled GD counts each frame against memory_limit).
-        $image = (new ImageManager(new Driver, decodeAnimation: $format === 'gif' && self::gifFitsGd($bytes)))->decode($bytes)->scaleDown(width: $maxSize);
+        $animate = $format === 'gif' && self::gifFitsGd($bytes);
+        $image = (new ImageManager(new Driver, decodeAnimation: $animate))->decode($bytes)->scaleDown(width: $maxSize);
         $imageData = DerivativeImages::encodeFor($image, $format);
 
-        Storage::disk($disk)->put($destination, $imageData);
+        // A one-frame stand-in for an animated GIF copy is served but never cached under the animated key, so the next
+        // request tries libvips again instead of keeping the still for good.
+        if ($format !== 'gif' || $animate) {
+            Storage::disk($disk)->put($destination, $imageData);
+        }
 
         return response($imageData, 200)->header('Content-Type', DerivativeImages::contentType($format));
     }
@@ -206,7 +211,8 @@ final class SharedFilePreview
 
     /**
      * An animated GIF copy at most `$maxSize` on its long side, made by `vips thumbnail` with every frame (`[n=-1]`), or
-     * null when libvips is missing or fails (the caller then decodes in GD, bounded by gifFitsGd()).
+     * null when libvips is missing or fails (the caller then decodes in GD, bounded by gifFitsGd(), and caches only an
+     * animated result).
      */
     private function animatedGif(FileObject $object, string $destination, int $maxSize): ?Response
     {
@@ -243,18 +249,71 @@ final class SharedFilePreview
 
     /**
      * Whether GD can hold every frame of these GIF bytes: width × height × frames × 5 bytes within GD_ANIMATION_BYTES.
-     * Frames are counted by their graphic control extensions, which can only over-count, so a doubtful file gets a still.
+     * Frames are image descriptors found by walking the GIF's blocks; a file that cannot be walked to its trailer is
+     * treated as not fitting, so a doubtful file gets a still.
      */
     private static function gifFitsGd(string $bytes): bool
     {
         $size = @getimagesizefromstring($bytes);
-        if (! is_array($size)) {
+        if (! is_array($size) || (int) $size[0] < 1 || (int) $size[1] < 1) {
             return false;
         }
 
-        $frames = max(1, substr_count($bytes, "\x21\xF9\x04"));
+        $maxFrames = intdiv(self::GD_ANIMATION_BYTES, (int) $size[0] * (int) $size[1] * 5);
+        $frames = self::gifFrameCount(bytes: $bytes, stopAfter: $maxFrames);
 
-        return (int) $size[0] * (int) $size[1] * $frames * 5 <= self::GD_ANIMATION_BYTES;
+        return $frames !== null && $frames >= 1 && $frames <= $maxFrames;
+    }
+
+    /**
+     * The image descriptors in a GIF, read block by block from the header to the trailer. Counting stops once it passes
+     * `$stopAfter`. Null when the bytes are not a GIF or end before the trailer.
+     */
+    private static function gifFrameCount(string $bytes, int $stopAfter): ?int
+    {
+        $length = strlen($bytes);
+        if ($length < 13 || ! in_array(substr($bytes, 0, 6), ['GIF87a', 'GIF89a'], true)) {
+            return null;
+        }
+
+        $colorTable = static fn (int $flags): int => ($flags & 0x80) !== 0 ? 3 * (2 << ($flags & 0x07)) : 0;
+        $position = 13 + $colorTable(ord($bytes[10]));
+        $frames = 0;
+
+        while ($position < $length) {
+            switch (ord($bytes[$position])) {
+                case 0x3B:
+                    return $frames;
+                case 0x21:
+                    $position += 2;
+                    break;
+                case 0x2C:
+                    if (++$frames > $stopAfter) {
+                        return $frames;
+                    }
+                    if ($position + 10 >= $length) {
+                        return null;
+                    }
+                    $position += 10 + $colorTable(ord($bytes[$position + 9])) + 1;
+                    break;
+                default:
+                    return null;
+            }
+
+            // Data sub-blocks: a length byte, that many bytes, until a zero length.
+            while (true) {
+                if ($position >= $length) {
+                    return null;
+                }
+                $blockSize = ord($bytes[$position]);
+                $position += 1 + $blockSize;
+                if ($blockSize === 0) {
+                    break;
+                }
+            }
+        }
+
+        return null;
     }
 
     /** WebP for a HEIF or a main TIFF. Stack TIFFs only use an existing picture in thumbnail(). */

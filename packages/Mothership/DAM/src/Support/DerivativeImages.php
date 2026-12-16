@@ -8,6 +8,7 @@ use Intervention\Image\Encoders\GifEncoder;
 use Intervention\Image\Encoders\WebpEncoder;
 use Intervention\Image\Interfaces\ImageInterface;
 use InvalidArgumentException;
+use Symfony\Component\Mime\MimeTypes;
 
 /**
  * Naming, encoding and cleanup of image derivatives (ADR 0009).
@@ -83,8 +84,8 @@ class DerivativeImages
     /**
      * The `v` a grid thumbnail URL carries for a blob: its sha, which names the bytes the thumbnail route may cache
      * for good. A GIF's adds `-still`, so a browser that cached the animated tile under the bare sha (immutable, one
-     * year) asks again and gets the still. With no extension the MIME type decides, as FileController::sourceExtension()
-     * does, so a listing and the route agree on a GIF whose name has no suffix.
+     * year) asks again and gets the still. With no extension the MIME type decides. The thumbnail route and the Explorer
+     * listing both pass sourceExtension()'s answer, so they agree on the version.
      */
     public static function thumbnailVersion(string $sha256, string $sourceExtension, ?string $mimeType = null): string
     {
@@ -92,6 +93,32 @@ class DerivativeImages
         $mime = strtolower(trim(explode(';', (string) $mimeType)[0]));
 
         return $extension === 'gif' || ($extension === '' && $mime === 'image/gif') ? $sha256.'-still' : $sha256;
+    }
+
+    /**
+     * A source's type for tools and the derivative kept-format rule: the asset's extension, then the MIME (the file
+     * object's, else the asset's). A name ending in GIF or AVIF whose bytes were sniffed as TIFF or HEIF answers `webp`,
+     * so the derivative path and response never claim that format.
+     */
+    public static function sourceExtension(?string $extension, ?string $mimeType, ?string $fileName): string
+    {
+        $extension = strtolower(trim((string) $extension));
+        $mime = strtolower(trim(explode(';', (string) $mimeType)[0]));
+
+        if (in_array($extension, ['gif', 'avif'], true)) {
+            $kind = StackFileThumbnail::kind($mime, $fileName);
+            if (in_array($kind, [StackFileThumbnail::KIND_TIFF, StackFileThumbnail::KIND_HEIF], true)) {
+                return 'webp';
+            }
+        }
+
+        if ($extension !== '') {
+            return $extension;
+        }
+
+        return $mime !== '' && $mime !== 'application/octet-stream'
+            ? (MimeTypes::getDefault()->getExtensions($mime)[0] ?? '')
+            : '';
     }
 
     /** The format extension of an existing derivative path (`thumbnail.webp` → `webp`): what its bytes are encoded as. */
