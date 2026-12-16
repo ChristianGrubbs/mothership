@@ -83,11 +83,15 @@ class DerivativeImages
     /**
      * The `v` a grid thumbnail URL carries for a blob: its sha, which names the bytes the thumbnail route may cache
      * for good. A GIF's adds `-still`, so a browser that cached the animated tile under the bare sha (immutable, one
-     * year) asks again and gets the still.
+     * year) asks again and gets the still. With no extension the MIME type decides, as FileController::sourceExtension()
+     * does, so a listing and the route agree on a GIF whose name has no suffix.
      */
-    public static function thumbnailVersion(string $sha256, string $sourceExtension): string
+    public static function thumbnailVersion(string $sha256, string $sourceExtension, ?string $mimeType = null): string
     {
-        return self::normalizeExtension($sourceExtension) === 'gif' ? $sha256.'-still' : $sha256;
+        $extension = self::normalizeExtension($sourceExtension);
+        $mime = strtolower(trim(explode(';', (string) $mimeType)[0]));
+
+        return $extension === 'gif' || ($extension === '' && $mime === 'image/gif') ? $sha256.'-still' : $sha256;
     }
 
     /** The format extension of an existing derivative path (`thumbnail.webp` → `webp`): what its bytes are encoded as. */

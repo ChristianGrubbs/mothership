@@ -6,6 +6,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Number;
 use Intervention\Image\Drivers\Gd\Driver;
@@ -541,4 +542,32 @@ it('PD8: a main GIF previews and thumbnails as a one-frame WebP still on a previ
     expect(substr($thumbnail, 0, 6))->toBe('GIF89a')->and($decoder->decode($thumbnail)->count())->toBe(2)
         ->and(Storage::disk(Directory::getAssetDisk())->exists(DerivativeImages::shareStill($sha, 'thumbnail', 'gif')))->toBeTrue();
     expect($closed->fresh()->download_count)->toBe(0);
+});
+
+// PD8's animated copy is made by libvips out of process. When libvips fails, GD decodes every frame only of a GIF it can
+// hold: production's bundled GD counts each frame against memory_limit, and a large animated GIF exhausted the worker.
+it('PD8: without libvips, keeps a small GIF thumbnail animated and makes a large-canvas GIF a still', function () {
+    Process::fake(['*' => Process::result(output: '', errorOutput: 'no gifsave', exitCode: 1)]);
+    $decoder = new ImageManager(new Driver);
+    $frame = fn (string $pixels): string => "\x21\xF9\x04\x00\x0A\x00\x00\x00"."\x2C\x00\x00\x00\x00\x01\x00\x01\x00\x00".$pixels;
+    $frames = "\x21\xFF\x0BNETSCAPE2.0\x03\x01\x00\x00\x00".$frame("\x02\x02\x44\x01\x00").$frame("\x02\x02\x4C\x01\x00").';';
+
+    foreach ([
+        'small' => ["GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xFF\xFF\xFF".$frames, 2],
+        // A 4000 x 4000 canvas: 4000 x 4000 x 2 frames x 5 bytes is past the GD budget.
+        'large' => ["GIF89a\xA0\x0F\xA0\x0F\x80\x00\x00\x00\x00\x00\xFF\xFF\xFF".$frames, 1],
+    ] as $label => [$bytes, $expected]) {
+        $gif = Asset::factory()->create(['file_name' => "{$label}.gif", 'extension' => 'gif', 'file_type' => 'image', 'mime_type' => 'image/gif', 'path' => "assets/StackPreview/{$label}.gif"]);
+        Storage::disk(Directory::getAssetDisk())->put($gif->path, $bytes);
+        $gif->markGraphContentChanged()->save();
+        $gif->directories()->attach($this->folder->id);
+        $open = Share::factory()->forAsset($gif->id)->create();
+
+        $thumbnail = stackPreviewBody($this->get(route('dam.share.thumbnail', ['token' => $open->urlToken(), 'assetId' => $gif->id]))->assertOk());
+
+        expect(substr($thumbnail, 0, 6))->toBe('GIF89a', $label)
+            ->and($decoder->decode($thumbnail)->count())->toBe($expected, $label);
+    }
+
+    Process::assertRan(fn ($process): bool => $process->command[0] === 'vips' && str_ends_with($process->command[2], '[n=-1]'));
 });

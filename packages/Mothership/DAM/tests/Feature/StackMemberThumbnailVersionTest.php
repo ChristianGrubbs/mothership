@@ -10,6 +10,7 @@ use Mothership\DAM\Models\Directory;
 use Mothership\DAM\Models\FileObject;
 use Mothership\DAM\Support\DerivativeImages;
 use Mothership\DAM\Support\StackFileThumbnail;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 /*
  * A stack member's small picture is named by a version (perf pass LB-06): immutable only when the URL's `v` names the
@@ -259,4 +260,27 @@ it('keeps serving a custom picture, and answers it 304, when the original is gon
     $disk->delete(AssetFile::query()->with('fileObject')->findOrFail($file['id'])->fileObject->path);
 
     expect($this->get($url, ['If-None-Match' => $etag])->getStatusCode())->toBe(304);
+});
+
+// A stacked GIF's picture became a WebP still (2026-12-15): its URL moves off the bare sha a browser may still hold
+// the animated picture under, immutable, and that bare sha no longer earns an immutable answer.
+it('names a stacked GIF picture with its sha and -still, serves a WebP still there, and stops vouching for the bare sha', function () {
+    $frame = fn (string $pixels): string => "\x21\xF9\x04\x00\x0A\x00\x00\x00"."\x2C\x00\x00\x00\x00\x01\x00\x01\x00\x00".$pixels;
+    $gif = "GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xFF\xFF\xFF\x21\xFF\x0BNETSCAPE2.0\x03\x01\x00\x00\x00"
+        .$frame("\x02\x02\x44\x01\x00").$frame("\x02\x02\x4C\x01\x00").';';
+    $file = stackMemberAttach($this, 'spin.gif', $gif);
+    $sha = AssetFile::query()->with('fileObject')->findOrFail($file['id'])->fileObject->sha256;
+    $url = stackMemberUrl($this, $file['id']);
+
+    expect($url)->toContain('v='.$sha.'-still');
+
+    $still = $this->get($url)->assertOk();
+    $body = $still->baseResponse instanceof BinaryFileResponse
+        ? (string) file_get_contents($still->baseResponse->getFile()->getPathname()) : (string) $still->getContent();
+    expect(substr($body, 8, 4))->toBe('WEBP')
+        ->and($still->headers->get('Cache-Control'))->toContain('immutable');
+
+    $bare = $this->get(route('admin.dam.file.asset-file', ['asset' => $this->asset->id, 'assetFile' => $file['id'], 'thumb' => 1, 'v' => $sha]))->assertOk();
+    expect($bare->headers->get('Cache-Control'))->not->toContain('immutable')
+        ->and($bare->headers->get('ETag'))->not->toBe($still->headers->get('ETag'));
 });

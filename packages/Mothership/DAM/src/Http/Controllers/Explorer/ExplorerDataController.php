@@ -506,7 +506,7 @@ class ExplorerDataController extends Controller
                             $generated !== ''        => basename(dirname($generated)),
                             // A plain raster has no recorded thumbnail: its derivative is keyed by the original's
                             // sha, so that sha names the bytes and lets the thumbnail route cache them for good.
-                            default                  => is_string($asset->checksum) && $asset->checksum !== '' ? DerivativeImages::thumbnailVersion($asset->checksum, (string) $asset->extension) : null,
+                            default                  => is_string($asset->checksum) && $asset->checksum !== '' ? DerivativeImages::thumbnailVersion($asset->checksum, (string) $asset->extension, $asset->mime_type) : null,
                         },
                     ])
                     : '';

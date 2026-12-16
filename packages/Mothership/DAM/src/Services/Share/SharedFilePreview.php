@@ -3,6 +3,7 @@
 namespace Mothership\DAM\Services\Share;
 
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Storage;
 use Intervention\Image\Drivers\Gd\Driver;
 use Intervention\Image\Encoders\WebpEncoder;
@@ -174,6 +175,13 @@ final class SharedFilePreview
             return $made;
         }
 
+        // A share link's own GIF copy keeps its animation (PD8), made by libvips in its own process so the frames
+        // never count against this worker's memory_limit.
+        $format = DerivativeImages::formatOf($destination);
+        if ($format === 'gif' && ($animated = $this->animatedGif(object: $object, destination: $destination, maxSize: $maxSize)) !== null) {
+            return $animated;
+        }
+
         $stream = $this->contentStore->open($object);
 
         try {
@@ -182,16 +190,71 @@ final class SharedFilePreview
             fclose($stream);
         }
 
-        // The destination names the format. A share link's own GIF copy (`share-thumbnail.gif`, PD8) keeps its animation;
-        // the admin grid thumbnail of a GIF is a WebP still, so only its first frame is decoded (decoding every frame of a
-        // large animated GIF runs the worker out of memory).
-        $format = DerivativeImages::formatOf($destination);
-        $image = (new ImageManager(new Driver, decodeAnimation: $format === 'gif'))->decode($bytes)->scaleDown(width: $maxSize);
+        // Every frame is decoded in GD only for a GIF copy small enough to hold (libvips unavailable); otherwise the first
+        // frame alone. The admin grid thumbnail of a GIF is a WebP still. Decoding every frame of a large animated GIF in
+        // GD runs the worker out of memory (production's bundled GD counts each frame against memory_limit).
+        $image = (new ImageManager(new Driver, decodeAnimation: $format === 'gif' && self::gifFitsGd($bytes)))->decode($bytes)->scaleDown(width: $maxSize);
         $imageData = DerivativeImages::encodeFor($image, $format);
 
         Storage::disk($disk)->put($destination, $imageData);
 
         return response($imageData, 200)->header('Content-Type', DerivativeImages::contentType($format));
+    }
+
+    /** GD holds about five bytes a pixel per frame; above this the animation is not decoded in PHP. */
+    private const GD_ANIMATION_BYTES = 64 * 1024 * 1024;
+
+    /**
+     * An animated GIF copy at most `$maxSize` on its long side, made by `vips thumbnail` with every frame (`[n=-1]`), or
+     * null when libvips is missing or fails (the caller then decodes in GD, bounded by gifFitsGd()).
+     */
+    private function animatedGif(FileObject $object, string $destination, int $maxSize): ?Response
+    {
+        $local = null;
+        $output = tempnam(sys_get_temp_dir(), 'dam_share_gif_');
+
+        try {
+            $local = $this->contentStore->localPath($object, 'gif');
+            $result = Process::timeout(120)->run(['vips', 'thumbnail', $local->path.'[n=-1]', $output.'.gif', (string) $maxSize, '--height', (string) $maxSize, '--size', 'down']);
+            $made = $output.'.gif';
+
+            $info = is_file($made) ? @getimagesize($made) : false;
+
+            if (! $result->successful() || ! is_array($info) || $info['mime'] !== 'image/gif') {
+                Log::info('DAM share GIF: libvips could not make the animated copy.', ['file_object' => $object->id, 'error' => trim($result->errorOutput())]);
+
+                return null;
+            }
+
+            $imageData = (string) file_get_contents($made);
+            Storage::disk(Directory::getAssetDisk())->put($destination, $imageData);
+
+            return response($imageData, 200)->header('Content-Type', 'image/gif');
+        } catch (\Throwable $e) {
+            Log::info('DAM share GIF: libvips could not make the animated copy.', ['file_object' => $object->id, 'error' => $e->getMessage()]);
+
+            return null;
+        } finally {
+            $local?->release();
+            @unlink($output);
+            @unlink($output.'.gif');
+        }
+    }
+
+    /**
+     * Whether GD can hold every frame of these GIF bytes: width × height × frames × 5 bytes within GD_ANIMATION_BYTES.
+     * Frames are counted by their graphic control extensions, which can only over-count, so a doubtful file gets a still.
+     */
+    private static function gifFitsGd(string $bytes): bool
+    {
+        $size = @getimagesizefromstring($bytes);
+        if (! is_array($size)) {
+            return false;
+        }
+
+        $frames = max(1, substr_count($bytes, "\x21\xF9\x04"));
+
+        return (int) $size[0] * (int) $size[1] * $frames * 5 <= self::GD_ANIMATION_BYTES;
     }
 
     /** WebP for a HEIF or a main TIFF. Stack TIFFs only use an existing picture in thumbnail(). */

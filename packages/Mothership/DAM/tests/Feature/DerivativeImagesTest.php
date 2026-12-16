@@ -178,6 +178,8 @@ it('keys derivatives by content under derivatives/<sha[0:2]>/<sha>/<recipe>.<ext
         ->and(DerivativeImages::preview($sha, 1920, 'gif'))->toBe($base.'preview-1920.gif')
         ->and(DerivativeImages::thumbnailVersion($sha, 'GIF'))->toBe($sha.'-still')
         ->and(DerivativeImages::thumbnailVersion($sha, 'png'))->toBe($sha)
+        ->and(DerivativeImages::thumbnailVersion($sha, '', 'image/gif; charset=binary'))->toBe($sha.'-still')
+        ->and(DerivativeImages::thumbnailVersion($sha, 'png', 'image/gif'))->toBe($sha)
         ->and(DerivativeImages::preview($sha, 300, 'avif'))->toBe($base.'preview-300.avif')
         ->and(DerivativeImages::preview($sha, 300, 'jpg'))->toBe($base.'preview-300.webp')
         ->and(DerivativeImages::poster($sha))->toBe($base.'poster.jpg')

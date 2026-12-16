@@ -422,7 +422,7 @@ class FileController
             }
 
             // Immutable only when the `v` the URL carries names exactly the bytes about to be sent.
-            $version = $this->requestedVersion(StackFileThumbnail::version(source: $source, sha: $object->sha256));
+            $version = $this->requestedVersion(StackFileThumbnail::version(source: $source, sha: $object->sha256, mimeType: $object->mime_type));
 
             // No version-only 304 here: a client that holds the bytes is answered 304 by the serving helpers below
             // (applyAssetCache, from the version), but only once the picture is found on disk right now. A stored

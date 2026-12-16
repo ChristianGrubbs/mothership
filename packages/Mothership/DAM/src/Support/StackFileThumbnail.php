@@ -353,18 +353,20 @@ final class StackFileThumbnail
     {
         $source = self::source($file, $asset, $context);
 
-        return $source === null ? null : self::url(assetId: (int) $asset->id, assetFileId: (int) $file->id, version: self::version(source: $source, sha: $file->fileObject?->sha256));
+        return $source === null ? null : self::url(assetId: (int) $asset->id, assetFileId: (int) $file->id, version: self::version(source: $source, sha: $file->fileObject?->sha256, mimeType: $file->fileObject?->mime_type));
     }
 
     /**
      * What names the exact bytes a source serves, or null when nothing does (the response then keeps revalidating).
      * A stored picture at a content-addressed derivative path or a custom thumbnail's own revisioned path never changes
-     * under that path, so the path names it; a picture made on request is keyed by the file's blob sha. Cover art and
-     * 3D captures are rewritten in place, so they have no version.
+     * under that path, so the path names it; a picture made on request is keyed by the file's blob sha (a GIF's with
+     * `-still`, DerivativeImages::thumbnailVersion(), since its picture became a WebP still). Cover art and 3D captures
+     * are rewritten in place, so they have no version.
      *
      * @param  array{kind: string, path: ?string, disk: ?string, mime: ?string}  $source
+     * @param  ?string  $mimeType  the stacked file's own MIME type
      */
-    public static function version(array $source, ?string $sha): ?string
+    public static function version(array $source, ?string $sha, ?string $mimeType = null): ?string
     {
         $path = $source['path'];
 
@@ -375,7 +377,9 @@ final class StackFileThumbnail
             return $stable ? substr(hash('sha256', 'stack-thumb|'.$path), 0, 32) : null;
         }
 
-        return is_string($sha) && preg_match('/^[a-f0-9]{64}$/i', $sha) === 1 ? strtolower($sha) : null;
+        return is_string($sha) && preg_match('/^[a-f0-9]{64}$/i', $sha) === 1
+            ? DerivativeImages::thumbnailVersion(sha256: strtolower($sha), sourceExtension: '', mimeType: self::mime($mimeType))
+            : null;
     }
 
     /** Where the preview loads a stacked file's screen-sized copy from. */
