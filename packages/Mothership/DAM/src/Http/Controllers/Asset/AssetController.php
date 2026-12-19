@@ -2086,7 +2086,9 @@ class AssetController extends Controller
 
                     return;
                 }
-                $uniqueFileName = $this->generateUniqueFileName($directoryPath, $asset->file_name);
+                // The asset's own path never counts as taken: moving it into the folder that already owns its path
+                // (dropping its other links) keeps its name.
+                $uniqueFileName = LibraryPaths::uniqueFileName(directoryPath: $directoryPath, fileName: (string) $asset->file_name, ignoreAssetId: (int) $asset->id);
                 $newAssetFullPath = $directoryPath.'/'.$uniqueFileName;
 
                 DB::transaction(function () use ($asset, $newParentId, $newAssetFullPath, $uniqueFileName): void {

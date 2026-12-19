@@ -612,7 +612,7 @@ class Library:
             if tool in SINGLE_SEND_TOOLS:
                 raise LauncherFailure(UNCONFIRMED % (tool, "an answer the launcher could not read"))
             raise LauncherFailure("The Mothership answered in a shape the launcher does not know (HTTP %d). Try again." % status)
-        if tool in SINGLE_SEND_TOOLS and status == 200 and not isinstance((payload or {}).get("result") if isinstance(payload, dict) else None, dict):
+        if tool in SINGLE_SEND_TOOLS and 200 <= status < 300 and not isinstance((payload or {}).get("result") if isinstance(payload, dict) else None, dict):
             raise LauncherFailure(UNCONFIRMED % (tool, "an answer the launcher could not read"))
         return self._answer(tool=tool, status=status, payload=payload)
 
@@ -875,9 +875,9 @@ class Library:
                 continue
             # A 503 carrying the app's own {"error"} is a refusal to pass on; without one it is the gateway.
             app_refusal = status == 503 and isinstance(payload, dict) and isinstance(payload.get("error"), str)
-            # A server error after the call reached the app (any 5xx but the app's own 503 refusal) leaves a delete's
-            # outcome unknown; a 429 is refused before the app sees the call, so it is still sent again.
-            if tool in SINGLE_SEND_TOOLS and status >= 500 and not app_refusal:
+            # Any server error, the app's own 503 included, leaves a delete's outcome unknown; a 429 is refused before
+            # the app sees the call, so it is still sent again.
+            if tool in SINGLE_SEND_TOOLS and status >= 500:
                 raise LauncherFailure(UNCONFIRMED % (tool, "HTTP %d" % status))
             if status in RETRY_STATUSES and not app_refusal and attempt < ATTEMPTS:
                 time.sleep(_backoff(retry_after=headers.get("Retry-After"), attempt=attempt))

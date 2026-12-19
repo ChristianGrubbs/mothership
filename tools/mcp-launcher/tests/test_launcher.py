@@ -290,6 +290,8 @@ class CallTest(LauncherCase):
         # A server error, an answer that is not JSON, an empty 200 or a cut one: each sent once, each unconfirmed.
         for answer in (
             (500, {"message": "Server Error"}),
+            (503, {"error": "The Mothership is busy."}),
+            (204, b""),
             (200, b"<html>ok</html>"),
             (200, {"success": True}),
         ):

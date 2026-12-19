@@ -356,6 +356,13 @@ it('moves an asset, sends it to Trash and restores it', function () {
     Asset::query()->findOrFail($twin['asset_id'])->directories()->attach($dest['folder_id']);
     expect(($this->ok)('move', ['asset_id' => $twin['asset_id'], 'folder_id' => $dest['folder_id']])['moved'])->toBeTrue();
     expect(array_column(($this->ok)('get_asset', ['asset_id' => $twin['asset_id']])['folders'], 'folder_id'))->toBe([$dest['folder_id']]);
+    // Moved into the folder that already owns its path, it drops the extra link and keeps its name.
+    $home = ($this->ok)('save', ['local_path' => ($this->png)('h.png'), 'folder_id' => $dest['folder_id'], 'producer' => ['tool' => 'blender'], 'request_id' => (string) Str::uuid()]);
+    $named = ($this->ok)('get_asset', ['asset_id' => $home['asset_id']])['file_name'];
+    Asset::query()->findOrFail($home['asset_id'])->directories()->attach((int) $this->folder->id);
+    expect(($this->ok)('move', ['asset_id' => $home['asset_id'], 'folder_id' => $dest['folder_id']])['moved'])->toBeTrue();
+    $after = ($this->ok)('get_asset', ['asset_id' => $home['asset_id']]);
+    expect(array_column($after['folders'], 'folder_id'))->toBe([$dest['folder_id']])->and($after['file_name'])->toBe($named);
 
     expect(($this->ok)('trash', ['asset_id' => $saved['asset_id']])['trashed'])->toBeTrue();
     [, $error] = ($this->call)('get_asset', ['asset_id' => $saved['asset_id']]);

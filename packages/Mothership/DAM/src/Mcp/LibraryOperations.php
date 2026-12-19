@@ -1323,12 +1323,12 @@ class LibraryOperations
     {
         abort_unless($this->can(actor: $actor, permission: 'dam.asset.edit') && $this->can(actor: $actor, permission: 'dam.asset.update'), 403);
         [$asset, $file] = $this->stackFile(actor: $actor, arguments: $arguments);
-        $previous = $this->members->forAsset(asset: $asset)->first(fn (AssetFile $member): bool => (bool) $member->attachment?->is_representative);
         // Always through the ledger, even when the file looked like the cover already: it checks the chosen file is
         // still the slot's current revision under its lock, and says from that locked state whether anything changed.
         $changed = false;
+        $displaced = null;
         try {
-            $this->ledger->promote(asset: $asset, attachmentId: (int) $file->attachment_id, expectedFileId: (int) $file->id, changed: $changed);
+            $this->ledger->promote(asset: $asset, attachmentId: (int) $file->attachment_id, expectedFileId: (int) $file->id, changed: $changed, displacedFileId: $displaced);
         } catch (ValidationException $e) {
             throw new LibraryFailure((string) collect($e->errors())->flatten()->first());
         }
@@ -1338,7 +1338,7 @@ class LibraryOperations
         return [
             'asset_id'               => (int) $asset->id,
             'cover_file_id'          => (int) $file->id,
-            'previous_cover_file_id' => $changed && $previous !== null ? (int) $previous->id : null,
+            'previous_cover_file_id' => $changed ? $displaced : null,
             'changed'                => $changed,
             'file_name'              => (string) $asset->file_name,
             'next'                   => 'The asset now shows this file. The previous cover is still in the stack; remove it with library_remove_stack_file if it is no longer wanted.',
