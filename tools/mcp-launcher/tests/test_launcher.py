@@ -292,6 +292,7 @@ class CallTest(LauncherCase):
             (500, {"message": "Server Error"}),
             (503, {"error": "The Mothership is busy."}),
             (204, b""),
+            (202, {"result": {}}),
             (200, b"<html>ok</html>"),
             (200, {"success": True}),
         ):

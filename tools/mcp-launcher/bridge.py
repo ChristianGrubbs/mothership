@@ -52,6 +52,8 @@ RETRY_STATUSES = (429, 502, 503, 504)
 # sent once (a 429, which the gateway refuses before the app sees the call, is still resent), and an answer that was
 # lost says the outcome is unknown instead of guessing.
 SINGLE_SEND_TOOLS = ("remove_stack_file", "trash")
+# The field a confirmed delete's result always carries; any other success-range answer is unconfirmed.
+CONFIRMED_BY = {"remove_stack_file": "removed_file_id", "trash": "trashed"}
 UNCONFIRMED = (
     "The Mothership did not confirm library_%s (%s): it may or may not have been applied. Check with library_list_stack "
     "or library_get_asset before calling it again."
@@ -612,8 +614,10 @@ class Library:
             if tool in SINGLE_SEND_TOOLS:
                 raise LauncherFailure(UNCONFIRMED % (tool, "an answer the launcher could not read"))
             raise LauncherFailure("The Mothership answered in a shape the launcher does not know (HTTP %d). Try again." % status)
-        if tool in SINGLE_SEND_TOOLS and 200 <= status < 300 and not isinstance((payload or {}).get("result") if isinstance(payload, dict) else None, dict):
-            raise LauncherFailure(UNCONFIRMED % (tool, "an answer the launcher could not read"))
+        if tool in SINGLE_SEND_TOOLS and 200 <= status < 300:
+            result = payload.get("result") if isinstance(payload, dict) else None
+            if status != 200 or not isinstance(result, dict) or CONFIRMED_BY[tool] not in result:
+                raise LauncherFailure(UNCONFIRMED % (tool, "an answer the launcher could not read"))
         return self._answer(tool=tool, status=status, payload=payload)
 
     def _upload(self, tool: str, arguments: dict) -> dict:
