@@ -44,10 +44,20 @@ TOKEN_SERVICE = "mothership-agent-api-token"
 TOKEN_MARGIN_SECONDS = 60
 # `security -i` reads one command per line; a longer line is cut off.
 KEYCHAIN_LINE_LIMIT = 3900
-# One call and two retries for a dropped connection or a busy gateway. Every library tool is idempotent (save and
-# vectorize replay their request_id), so a retry never applies a call twice.
+# One call and two retries for a dropped connection or a busy gateway. The library tools are idempotent (save and
+# vectorize replay their request_id), so a retry never applies a call twice, except the ones below.
 ATTEMPTS = 3
 RETRY_STATUSES = (429, 502, 503, 504)
+# Deletes that a second send cannot confirm: once the first one applied, a resend answers "Not found." So these are
+# sent once (a 429, which the gateway refuses before the app sees the call, is still resent), and an answer that was
+# lost says the outcome is unknown instead of guessing.
+SINGLE_SEND_TOOLS = ("remove_stack_file", "trash")
+# The field a confirmed delete's result always carries; any other success-range answer is unconfirmed.
+CONFIRMED_BY = {"remove_stack_file": "removed_file_id", "trash": "trashed"}
+UNCONFIRMED = (
+    "The Mothership did not confirm library_%s (%s): it may or may not have been applied. Check with library_list_stack "
+    "or library_get_asset before calling it again."
+)
 MAX_RETRY_SECONDS = 30.0
 ERROR_BODY_BYTES = 1024 * 1024
 USER_AGENT = "mothership-mcp-launcher/2"
@@ -601,7 +611,13 @@ class Library:
         status, _, response, payload = self._exchange(tool=tool, build=build, download=arguments if copies_out else None)
         if response is not None:
             response.close()
+            if tool in SINGLE_SEND_TOOLS:
+                raise LauncherFailure(UNCONFIRMED % (tool, "an answer the launcher could not read"))
             raise LauncherFailure("The Mothership answered in a shape the launcher does not know (HTTP %d). Try again." % status)
+        if tool in SINGLE_SEND_TOOLS and 200 <= status < 300:
+            result = payload.get("result") if isinstance(payload, dict) else None
+            if status != 200 or not isinstance(result, dict) or CONFIRMED_BY[tool] not in result:
+                raise LauncherFailure(UNCONFIRMED % (tool, "an answer the launcher could not read"))
         return self._answer(tool=tool, status=status, payload=payload)
 
     def _upload(self, tool: str, arguments: dict) -> dict:
@@ -810,6 +826,8 @@ class Library:
                 status, headers, response = self.http.open(request=request)
             except Unreachable:
                 self.log.event("warn", "http.unreachable", "Library._exchange", {"tool": tool, "attempt": attempt})
+                if tool in SINGLE_SEND_TOOLS:
+                    raise LauncherFailure(UNCONFIRMED % (tool, "no answer"))
                 if attempt < ATTEMPTS:
                     time.sleep(_backoff(retry_after=None, attempt=attempt))
                     continue
@@ -847,6 +865,8 @@ class Library:
                 # The answer was cut short after its headers: the call may have been applied, so it is sent again like
                 # any dropped connection, and a save or vectorize replays its request_id.
                 self.log.event("warn", "http.answer_cut", "Library._exchange", {"tool": tool, "attempt": attempt})
+                if tool in SINGLE_SEND_TOOLS:
+                    raise LauncherFailure(UNCONFIRMED % (tool, "its answer was cut short"))
                 if attempt < ATTEMPTS:
                     time.sleep(_backoff(retry_after=None, attempt=attempt))
                     continue
@@ -859,6 +879,10 @@ class Library:
                 continue
             # A 503 carrying the app's own {"error"} is a refusal to pass on; without one it is the gateway.
             app_refusal = status == 503 and isinstance(payload, dict) and isinstance(payload.get("error"), str)
+            # Any server error, the app's own 503 included, leaves a delete's outcome unknown; a 429 is refused before
+            # the app sees the call, so it is still sent again.
+            if tool in SINGLE_SEND_TOOLS and status >= 500:
+                raise LauncherFailure(UNCONFIRMED % (tool, "HTTP %d" % status))
             if status in RETRY_STATUSES and not app_refusal and attempt < ATTEMPTS:
                 time.sleep(_backoff(retry_after=headers.get("Retry-After"), attempt=attempt))
                 continue

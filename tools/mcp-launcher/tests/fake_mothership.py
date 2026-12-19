@@ -220,7 +220,11 @@ class _Handler(BaseHTTPRequestHandler):
             return self._json(status=200, payload={"result": {"id": arguments.get("id"), "status": "completed", "kind": "asset"}})
         if tool == "search" and str(arguments.get("query", "")).startswith("sleep:"):
             time.sleep(float(arguments["query"].split(":")[1]))
-        return self._json(status=200, payload={"result": {"folders": [{"id": 1, "name": "Renders"}], "next_after_id": None}})
+        with fake.lock:
+            cut = fake.cut_answers.get(tool, 0) > 0
+            if cut:
+                fake.cut_answers[tool] -= 1
+        return self._json(status=200, payload={"result": {"folders": [{"id": 1, "name": "Renders"}], "next_after_id": None}}, cut=cut)
 
     def _save_in_parts(self, fake, arguments, meta):
         """As LibraryOperations::saveChunked: 202 with the upload's status until it is assembled, then the save."""

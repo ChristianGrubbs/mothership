@@ -21,18 +21,23 @@ class LibraryTool extends Tool
     /** Producer and slug fields: lower-case words such as blender, image-gen or artcraft. */
     public const SLUG = '/^[a-z0-9][a-z0-9._-]{0,39}$/';
 
-    /** action => [description, read-only, idempotent] */
+    /** action => [description, read-only, idempotent, destructive (default false)] */
     public const ACTIONS = [
-        'search'        => ['Find library assets by file name, title or tag (either case), optionally of one extension, kind (image, video, audio, document, 3d and so on), exact tag, folder or producer (the tool that saved it, such as blender). Returns asset_id, title, file_name, extension, kind, size, tags, producer and created_at. Follow next_after_id for further pages.', true, true],
-        'list_folders'  => ['List library folders you can open. Narrow with parent_id (direct subfolders) or name (contains, either case). Pass next_after_id as after_id for further pages.', true, true],
-        'create_folder' => ['Create a subfolder under parent_id. If a folder of that name (either case) is already there, it is returned instead (created: false), so a retry never makes a second one.', false, true],
-        'get_asset'     => ['Read one asset: title, file name, kind, size, sha256 and pixel size of its main file, folders, tags, how many files its stack holds, whether a 1080p video proxy exists, and the producer, provenance and notes recorded when a tool saved it.', true, true],
-        'list_stack'    => ['List the files stacked in one asset (cover export, editable source, other exports) with file_id, label, extension, size, sha256, is_cover and producer. Pass extension (and name when the stack holds several documents) to find one file; follow next_after_id. Then copy one out with library_fetch and its file_id.', true, true],
-        'fetch'         => ['Copy one asset file to a local folder to work on: the main file, one stack file (file_id), or the 1080p web proxy of a video (proxy: true; use it for 4K or very large footage). The copy is checked against its sha256 and returned as path; changing it never changes the library. An identical file already at that name is reused; any other is never overwritten (the copy is named name-2 and so on). dest_dir defaults to the server\'s fetch folder.', false, true],
-        'save'          => ['Save a local file into the library. With folder_id it becomes a NEW asset; with stack_asset_id it joins that asset\'s stack (cover unchanged), so an editable source file and its exports stay one asset: save the main display export (for example the PNG render) as a new asset first, then add the source (.blend, .psd ...) and other exports with stack_asset_id. Pass exactly one of folder_id or stack_asset_id. producer names the tool that made the file. provenance records how it was made (prompt, model, backend, generation_id, reference_asset_ids, vault_note, source_url) and notes anything else; both are returned by library_get_asset. Each reference_asset_ids entry also becomes a derived-from link from the saved asset to that reference (returned as derived_from), so made work links back to what it came from. Use a fresh request_id (UUID) per save and reuse it only to retry the same save. When the folder or stack already has that name, the result says renamed_from; nothing is ever replaced.', false, true],
-        'update'        => ['Change one asset\'s title, or add or remove tags. Removing a tag records the removal, so automatic tagging does not put it back.', false, true],
-        'vectorize'     => ['Convert a raster image (PNG, JPEG, WebP, BMP, GIF or TIFF, up to 20 MiB and 33,554,432 pixels) to vector SVG and PDF with the vectorizer.ai integration. Use it instead of tracing by hand. With asset_id and format (svg or pdf) the result is filed onto that library asset as an output file (needs edit rights on it); with local_path it is a one-off whose SVG and PDF are kept for you and filed nowhere. Pass exactly one of asset_id or local_path. It is queued: poll library_vectorization with the returned id until status is completed or failed (usually under a minute). Use a fresh request_id (UUID) per conversion and reuse it only to retry the same one, so a retry never pays twice.', false, true],
-        'vectorization' => ['Read one conversion started with library_vectorize: status (queued, processing, completed or failed), kind (asset or one_off) and, for a completed filed one, output.asset_id and output.file_id (copy it out with library_fetch and that file_id). Pass format (svg or pdf) once it is completed to copy that result to a local folder: it is returned as path with its sha256. dest_dir defaults to the server\'s fetch folder; an identical file already there is reused and any other is never overwritten.', false, true],
+        'search'            => ['Find library assets by file name, title or tag (either case), optionally of one extension, kind (image, video, audio, document, 3d and so on), exact tag, folder or producer (the tool that saved it, such as blender). Returns asset_id, title, file_name, extension, kind, size, tags, producer and created_at. Follow next_after_id for further pages.', true, true],
+        'list_folders'      => ['List library folders you can open. Narrow with parent_id (direct subfolders) or name (contains, either case). Pass next_after_id as after_id for further pages.', true, true],
+        'create_folder'     => ['Create a subfolder under parent_id. If a folder of that name (either case) is already there, it is returned instead (created: false), so a retry never makes a second one.', false, true],
+        'get_asset'         => ['Read one asset: title, file name, kind, size, sha256 and pixel size of its main file, folders, tags, how many files its stack holds, whether a 1080p video proxy exists, and the producer, provenance and notes recorded when a tool saved it.', true, true],
+        'list_stack'        => ['List the files stacked in one asset (cover export, editable source, other exports) with file_id, label, extension, size, sha256, is_cover and producer. Pass extension (and name when the stack holds several documents) to find one file; follow next_after_id. Then copy one out with library_fetch and its file_id.', true, true],
+        'fetch'             => ['Copy one asset file to a local folder to work on: the main file, one stack file (file_id), or the 1080p web proxy of a video (proxy: true; use it for 4K or very large footage). The copy is checked against its sha256 and returned as path; changing it never changes the library. An identical file already at that name is reused; any other is never overwritten (the copy is named name-2 and so on). dest_dir defaults to the server\'s fetch folder.', false, true],
+        'save'              => ['Save a local file into the library. With folder_id it becomes a NEW asset; with stack_asset_id it joins that asset\'s stack (cover unchanged), so an editable source file and its exports stay one asset: save the main display export (for example the PNG render) as a new asset first, then add the source (.blend, .psd ...) and other exports with stack_asset_id. Pass exactly one of folder_id or stack_asset_id. producer names the tool that made the file. provenance records how it was made (prompt, model, backend, generation_id, reference_asset_ids, vault_note, source_url) and notes anything else; both are returned by library_get_asset. Each reference_asset_ids entry also becomes a derived-from link from the saved asset to that reference (returned as derived_from), so made work links back to what it came from. Use a fresh request_id (UUID) per save and reuse it only to retry the same save. When the folder or stack already has that name, the result says renamed_from; nothing is ever replaced.', false, true],
+        'update'            => ['Change one asset\'s title, or add or remove tags. Removing a tag records the removal, so automatic tagging does not put it back.', false, true],
+        'vectorize'         => ['Convert a raster image (PNG, JPEG, WebP, BMP, GIF or TIFF, up to 20 MiB and 33,554,432 pixels) to vector SVG and PDF with the vectorizer.ai integration. Use it instead of tracing by hand. With asset_id and format (svg or pdf) the result is filed onto that library asset as an output file (needs edit rights on it); with local_path it is a one-off whose SVG and PDF are kept for you and filed nowhere. Pass exactly one of asset_id or local_path. It is queued: poll library_vectorization with the returned id until status is completed or failed (usually under a minute). Use a fresh request_id (UUID) per conversion and reuse it only to retry the same one, so a retry never pays twice.', false, true],
+        'vectorization'     => ['Read one conversion started with library_vectorize: status (queued, processing, completed or failed), kind (asset or one_off) and, for a completed filed one, output.asset_id and output.file_id (copy it out with library_fetch and that file_id). Pass format (svg or pdf) once it is completed to copy that result to a local folder: it is returned as path with its sha256. dest_dir defaults to the server\'s fetch folder; an identical file already there is reused and any other is never overwritten.', false, true],
+        'set_cover'         => ['Make one file of an asset\'s stack its cover (the file the Library shows and downloads for the asset). file_id comes from library_list_stack. The previous cover stays in the stack and every file keeps its file_id. To use a new image as the cover, first add it to the stack with library_save and stack_asset_id, then pass the file_id that save returns. A file that is already the cover answers changed: false.', false, true],
+        'remove_stack_file' => ['Delete one file from an asset\'s stack. This is permanent: the file does not go to Trash. file_id comes from library_list_stack. The cover cannot be removed: make another file the cover with library_set_cover first. A file other records depend on (an earlier version, the source of a generated output, a slot with older revisions) is refused. To remove a whole asset, use library_trash instead.', false, false, true],
+        'move'              => ['Move one asset into another folder (folder_id from library_list_folders), keeping its id, files, tags, comments and links. When the folder already holds that file name, the Library\'s rename rule applies.', false, true],
+        'trash'             => ['Send one asset to Trash. It can be brought back with library_restore for 30 days, then it is deleted for good. An asset other assets depend on is refused unless force is true.', false, false, true],
+        'restore'           => ['Bring one asset back from Trash, to its old folder (or the Library root if that folder is gone). When its name was taken meanwhile it comes back as name(1).ext and the message says so.', false, true],
     ];
 
     public function __construct(private string $action)
@@ -58,6 +63,7 @@ class LibraryTool extends Tool
             }
         }
         [, $readOnly, $idempotent] = self::ACTIONS[$this->action];
+        $destructive = self::ACTIONS[$this->action][3] ?? false;
 
         // @phpstan-ignore return.type
         return $this->mergeMeta([
@@ -66,7 +72,7 @@ class LibraryTool extends Tool
             'inputSchema' => ['type' => 'object', 'properties' => $properties ?: (object) [], 'required' => $required, 'additionalProperties' => false],
             'annotations' => [
                 'readOnlyHint'    => $readOnly,
-                'destructiveHint' => false,
+                'destructiveHint' => $destructive,
                 'idempotentHint'  => $idempotent,
                 'openWorldHint'   => false,
             ],
@@ -162,6 +168,8 @@ class LibraryTool extends Tool
     private function fields(): array
     {
         $assetId = ['asset_id' => [['type' => 'integer', 'minimum' => 1], true, ['required', 'integer', 'min:1']]];
+        // The tools that change or delete take only a JSON integer: `true` would pass `integer` and become id 1.
+        $strictAssetId = ['asset_id' => [['type' => 'integer', 'minimum' => 1], true, ['required', 'integer:strict', 'min:1']]];
         $afterId = ['after_id' => [['type' => 'integer', 'minimum' => 0, 'description' => 'The previous page\'s next_after_id; stop when it is null.'], false, ['sometimes', 'integer', 'min:0']]];
         $extension = ['extension' => [['type' => 'string', 'maxLength' => 16, 'description' => 'Only files of this type, such as png, blend or mp4.'], false, ['sometimes', 'string', 'max:16', 'regex:/^\.?[A-Za-z0-9]{1,15}$/']]];
         $tagList = fn (string $description): array => [['type' => 'array', 'maxItems' => 50, 'items' => ['type' => 'string', 'maxLength' => 100], 'description' => $description], false, ['sometimes', 'array', 'max:50'], ['*' => ['string', 'max:100']]];
@@ -265,7 +273,20 @@ class LibraryTool extends Tool
                 'tags_add'    => $tagList('Tags to add.'),
                 'tags_remove' => $tagList('Tags to remove.'),
             ],
-            default => throw new \LogicException('Unknown library action.'),
+            'set_cover', 'remove_stack_file' => [
+                ...$strictAssetId,
+                'file_id' => [['type' => 'integer', 'minimum' => 1, 'description' => 'One file of this asset\'s stack, from library_list_stack.'], true, ['required', 'integer:strict', 'min:1']],
+            ],
+            'move' => [
+                ...$strictAssetId,
+                'folder_id' => [['type' => 'integer', 'minimum' => 1, 'description' => 'The destination folder, from library_list_folders.'], true, ['required', 'integer:strict', 'min:1']],
+            ],
+            'trash' => [
+                ...$strictAssetId,
+                'force' => [['type' => 'boolean', 'default' => false, 'description' => 'Trash it even when other assets depend on it. It still goes to Trash.'], false, ['sometimes', 'boolean']],
+            ],
+            'restore' => $strictAssetId,
+            default   => throw new \LogicException('Unknown library action.'),
         };
     }
 }

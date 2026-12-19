@@ -44,8 +44,10 @@ runs one copy per open agent session, and at about 100 MB of PHP per copy that i
   the Keychain. The token is kept in the Keychain until 60 seconds before it expires, and a refresh happens under a lock
   file in `MOTHERSHIP_MCP_STATE_DIR`, so concurrent sessions sign in once. A 401 signs in again once.
 - **Retries.** A dropped connection, a 429, 502 or 504, and a 503 that is not the app's own refusal are tried up to three
-  times in all, waiting for `Retry-After` (at most 30 seconds) or else 1 then 2 seconds. Every tool is safe to retry:
-  `library_save` and `library_vectorize` replay their `request_id`. Redirects are never followed.
+  times in all, waiting for `Retry-After` (at most 30 seconds) or else 1 then 2 seconds. These tools are safe to retry:
+  `library_save` and `library_vectorize` replay their `request_id`, and a repeated `library_move` changes nothing.
+  `library_remove_stack_file` and `library_trash` are sent once (a 429 is still retried): when their answer is lost, the
+  tool says the outcome is unconfirmed, so check the stack or the asset before calling again. Redirects are never followed.
 - **Files in.** For `library_save` and `library_vectorize` with `local_path`, the launcher applies the server's rules for
   `local_path` on this machine, copies the file to a private snapshot, checks the original did not change while it was
   read, and sends the snapshot as the multipart field `file` with the arguments as the JSON field `arguments`. The file's
@@ -222,6 +224,11 @@ the tools its scopes name. A missing scope reads "This action is unauthorized" a
 | `library_create_folder` | `api.dam.directory.create` |
 | `library_vectorize` | `api.dam.vectorizations.create` |
 | `library_vectorization` | `api.dam.vectorizations.show` |
+| `library_set_cover` | `api.dam.assets.files.promote` |
+| `library_remove_stack_file` | `api.dam.assets.files.destroy` |
+| `library_move` | `api.dam.assets.move` |
+| `library_trash` | `api.dam.assets.delete` |
+| `library_restore` | `api.dam.trash.restore` |
 
 The admin's own permissions and folder access apply on top, as listed under Tools.
 
@@ -268,8 +275,13 @@ A hidden asset or folder answers `Not found.` exactly like a missing one.
 | `library_update` | Changes `title`, adds `tags_add`, removes `tags_remove` (recorded as a removal, so automatic tagging does not restore it). | title: `dam.asset.update`; tags: `dam.asset.tag`; edit access |
 | `library_vectorize` | Converts a raster image to SVG and PDF through Image Vectorization: `asset_id` plus `format` files the chosen format onto that asset as an output file; `local_path` alone is a one-off filed nowhere. `request_id` (UUID, required) replays. Returns the queued conversion (`id`, `status`, `kind`, `charged`). Limits and allowance as in `docs/ops/image-vectorization.md`. | the Image Vectorization Home tool; filed: `dam.asset.edit`, `dam.asset.files` and edit access |
 | `library_vectorization` | Reads a conversion the account started (`id`): status, `formats`, `output`. With `format` (svg or pdf) copies a completed result into `dest_dir` like `library_fetch`. | the Image Vectorization Home tool; the account's own conversion |
+| `library_set_cover` | Makes one stack file (`file_id` from `library_list_stack`) the asset's cover, as the Files tab's Make cover does (`AttachmentLedger::promote`). The old cover stays in the stack and every `file_id` is kept. Returns `cover_file_id`, `previous_cover_file_id` and `changed` (false when it already was the cover). A file replaced by a newer revision since it was listed is refused (409). For a new image, save it into the stack with `library_save` first. | `dam.asset.edit` and `dam.asset.update`; edit access |
+| `library_remove_stack_file` | Deletes one stack file for good, as the Files tab's remove does (`AttachmentLedger::remove`); it does not go to Trash. Refuses the cover (set another cover first) and files other records depend on (an earlier version, a generated output's source, a slot with older revisions). Returns `removed_file_id`, `files_left` and `permanent: true`. | `dam.asset.edit` and `dam.asset.files.destroy`; edit access |
+| `library_move` | Moves one asset to `folder_id` through the REST move (the Library's own move and rename rule). | `dam.asset.moved`; access to both folders |
+| `library_trash` | Sends one asset to Trash through the REST delete, restorable for 30 days; `force` trashes an asset others depend on. | `dam.asset.destroy`; the own-items delete rule |
+| `library_restore` | Brings one asset back from Trash to its old folder (or the Library root), renaming it `name(1).ext` when the name was taken. | `dam.trash.restore`; edit access |
 
-No tool deletes or overwrites anything in the library.
+Saves and fetches never overwrite anything. `library_remove_stack_file` is the only tool that deletes for good; `library_trash` is undone by `library_restore` for 30 days. Permanent deletion of a whole asset (purging it from Trash) stays with the Library and the REST `DELETE trash/{id}`.
 
 ### Files in and out
 

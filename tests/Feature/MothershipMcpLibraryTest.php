@@ -15,12 +15,15 @@ use Mothership\DAM\Jobs\VectorizeImage;
 use Mothership\DAM\Mcp\LibraryTool;
 use Mothership\DAM\Mcp\MothershipServer;
 use Mothership\DAM\Models\Asset;
+use Mothership\DAM\Models\AssetFile;
 use Mothership\DAM\Models\AssetRelationship;
 use Mothership\DAM\Models\Directory;
+use Mothership\DAM\Services\AttachmentLedger;
 use Mothership\DAM\Services\DirectoryPermissionService;
 use Mothership\DAM\Vectorization\Vectorizer;
 use Mothership\User\Models\Admin;
 use Mothership\User\Models\Role;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /*
  * The `mothership` stdio library server (docs/api/mothership-mcp.md), called through laravel/mcp's own test
@@ -28,7 +31,7 @@ use Mothership\User\Models\Role;
  * out only as sha256-checked copies outside storage, and come in through the same create-only save the Library uses.
  */
 
-const LIBRARY_OWNER_KEYS = [...HUB_MEMBER_KEYS, 'dam.asset.files.store', 'dam.asset.edit', 'dam.asset.update', 'dam.asset.tag', 'dam.asset.relationships.store', 'dam.directory', 'dam.directory.store'];
+const LIBRARY_OWNER_KEYS = [...HUB_MEMBER_KEYS, 'dam.asset.files.store', 'dam.asset.files.destroy', 'dam.asset.destroy', 'dam.asset.moved', 'dam.trash', 'dam.trash.restore', 'dam.asset.edit', 'dam.asset.update', 'dam.asset.tag', 'dam.asset.relationships.store', 'dam.directory', 'dam.directory.store'];
 
 beforeEach(function () {
     Storage::fake(Directory::getAssetDisk());
@@ -73,7 +76,7 @@ it('registers only the local stdio server and no hosted MCP or upload routes', f
     expect(app(Registrar::class)->getLocalServer('mothership'))->not->toBeNull()
         ->and(Route::has('craft.mcp'))->toBeFalse()
         ->and(Route::has('craft.drop.show'))->toBeFalse()
-        ->and(LibraryTool::actions())->toBe(['search', 'list_folders', 'create_folder', 'get_asset', 'list_stack', 'fetch', 'save', 'update', 'vectorize', 'vectorization']);
+        ->and(LibraryTool::actions())->toBe(['search', 'list_folders', 'create_folder', 'get_asset', 'list_stack', 'fetch', 'save', 'update', 'vectorize', 'vectorization', 'set_cover', 'remove_stack_file', 'move', 'trash', 'restore']);
 });
 
 it('refuses every tool until an active owner account is configured', function () {
@@ -274,6 +277,99 @@ it('stacks an editable source with its export and copies a member out as a check
     $main = ($this->ok)('fetch', ['asset_id' => $cover['asset_id'], 'dest_dir' => $this->scratch.'/out']);
     expect(basename($main['path']))->toBe('poster-2.png')
         ->and(file_get_contents($this->scratch.'/out/poster.png'))->toBe('not the cover');
+});
+
+it('sets a stack file as the cover and removes the old cover, keeping every file_id', function () {
+    $cover = ($this->ok)('save', ['local_path' => ($this->png)('poster.png'), 'folder_id' => (int) $this->folder->id, 'producer' => ['tool' => 'blender'], 'request_id' => (string) Str::uuid()]);
+    $next = ($this->ok)('save', ['local_path' => ($this->png)('poster-v2.png', 24), 'stack_asset_id' => $cover['asset_id'], 'producer' => ['tool' => 'blender'], 'request_id' => (string) Str::uuid()]);
+    $files = ($this->ok)('list_stack', ['asset_id' => $cover['asset_id']])['files'];
+    $old = collect($files)->firstWhere('is_cover', true)['file_id'];
+
+    [, $error] = ($this->call)('remove_stack_file', ['asset_id' => $cover['asset_id'], 'file_id' => $old]);
+    expect($error)->toContain('library_set_cover');
+
+    $set = ($this->ok)('set_cover', ['asset_id' => $cover['asset_id'], 'file_id' => $next['file_id']]);
+    expect($set['changed'])->toBeTrue()->and($set['cover_file_id'])->toBe($next['file_id'])->and($set['previous_cover_file_id'])->toBe($old);
+    expect(($this->ok)('set_cover', ['asset_id' => $cover['asset_id'], 'file_id' => $next['file_id']])['changed'])->toBeFalse();
+    $after = collect(($this->ok)('list_stack', ['asset_id' => $cover['asset_id']])['files']);
+    expect($after->firstWhere('is_cover', true)['file_id'])->toBe($next['file_id'])->and($after->pluck('file_id')->all())->toContain($old);
+
+    $removed = ($this->ok)('remove_stack_file', ['asset_id' => $cover['asset_id'], 'file_id' => $old]);
+    expect($removed['permanent'])->toBeTrue()->and($removed['files_left'])->toBe(1);
+    expect(collect(($this->ok)('list_stack', ['asset_id' => $cover['asset_id']])['files'])->pluck('file_id')->all())->toBe([$next['file_id']]);
+
+    [, $error] = ($this->call)('remove_stack_file', ['asset_id' => $cover['asset_id'], 'file_id' => $old]);
+    expect($error)->toBe('Not found.');
+    // The ledger checks the chosen file under its lock, even for the slot that is already the cover.
+    $slot = (int) AssetFile::query()->findOrFail($next['file_id'])->attachment_id;
+    expect(fn () => app(AttachmentLedger::class)->promote(asset: Asset::query()->findOrFail($cover['asset_id']), attachmentId: $slot, expectedFileId: $old))
+        ->toThrow(HttpException::class);
+    $other = ($this->ok)('save', ['local_path' => ($this->png)('other.png'), 'folder_id' => (int) $this->folder->id, 'producer' => ['tool' => 'blender'], 'request_id' => (string) Str::uuid()]);
+    [, $error] = ($this->call)('set_cover', ['asset_id' => $other['asset_id'], 'file_id' => $next['file_id']]);
+    expect($error)->toBe('Not found.');
+});
+
+it('refuses stack edits to an account without the permission', function () {
+    $saved = ($this->ok)('save', ['local_path' => ($this->png)('p.png'), 'folder_id' => (int) $this->folder->id, 'producer' => ['tool' => 'blender'], 'request_id' => (string) Str::uuid()]);
+    $member = ($this->ok)('save', ['local_path' => ($this->png)('q.png', 20), 'stack_asset_id' => $saved['asset_id'], 'producer' => ['tool' => 'blender'], 'request_id' => (string) Str::uuid()]);
+    $reader = hubMember($this->folder, ['dam', 'dam.asset', 'dam.asset.view', 'dam.asset.download']);
+    config(['mothership-mcp.user_id' => (int) $reader->id]);
+    foreach (['set_cover', 'remove_stack_file'] as $tool) {
+        [, $error] = ($this->call)($tool, ['asset_id' => $saved['asset_id'], 'file_id' => $member['file_id']]);
+        expect($error)->toContain('cannot do this');
+    }
+    [, $error] = ($this->call)('trash', ['asset_id' => $saved['asset_id']]);
+    expect($error)->toContain('cannot do this');
+    // The Files tab needs dam.asset.edit as well as the action's own permission; so do the tools.
+    $partial = hubMember($this->folder, ['dam', 'dam.asset', 'dam.asset.view', 'dam.asset.download', 'dam.asset.update', 'dam.asset.files.destroy']);
+    config(['mothership-mcp.user_id' => (int) $partial->id]);
+    foreach (['set_cover', 'remove_stack_file'] as $tool) {
+        [, $error] = ($this->call)($tool, ['asset_id' => $saved['asset_id'], 'file_id' => $member['file_id']]);
+        expect($error)->toContain('cannot do this');
+    }
+    expect(Asset::query()->whereKey($saved['asset_id'])->exists())->toBeTrue();
+    expect(AssetFile::query()->whereKey($member['file_id'])->exists())->toBeTrue();
+});
+
+it('takes only a JSON integer as the id of a change that deletes', function () {
+    $saved = ($this->ok)('save', ['local_path' => ($this->png)('b.png'), 'folder_id' => (int) $this->folder->id, 'producer' => ['tool' => 'blender'], 'request_id' => (string) Str::uuid()]);
+    foreach ([['trash', ['asset_id' => true]], ['remove_stack_file', ['asset_id' => $saved['asset_id'], 'file_id' => true]], ['move', ['asset_id' => true, 'folder_id' => (int) $this->folder->id]]] as [$tool, $arguments]) {
+        [, $error] = ($this->call)($tool, $arguments);
+        expect($error)->not->toBeNull();
+    }
+    expect(Asset::query()->whereKey($saved['asset_id'])->exists())->toBeTrue();
+});
+
+it('moves an asset, sends it to Trash and restores it', function () {
+    $dest = ($this->ok)('create_folder', ['parent_id' => (int) $this->folder->id, 'name' => 'Finals']);
+    $saved = ($this->ok)('save', ['local_path' => ($this->png)('m.png'), 'folder_id' => (int) $this->folder->id, 'producer' => ['tool' => 'blender'], 'request_id' => (string) Str::uuid()]);
+
+    expect(($this->ok)('move', ['asset_id' => $saved['asset_id'], 'folder_id' => $dest['folder_id']])['moved'])->toBeTrue();
+    $moved = ($this->ok)('get_asset', ['asset_id' => $saved['asset_id']]);
+    expect(array_column($moved['folders'], 'folder_id'))->toBe([$dest['folder_id']]);
+    // A repeat (or a retry after a lost answer) changes nothing, not even the name.
+    expect(($this->ok)('move', ['asset_id' => $saved['asset_id'], 'folder_id' => $dest['folder_id']])['moved'])->toBeFalse();
+    expect(($this->ok)('get_asset', ['asset_id' => $saved['asset_id']])['file_name'])->toBe($moved['file_name']);
+
+    // Filed in two folders, a move to one of them still moves: the asset ends up filed only there.
+    $twin = ($this->ok)('save', ['local_path' => ($this->png)('t.png'), 'folder_id' => (int) $this->folder->id, 'producer' => ['tool' => 'blender'], 'request_id' => (string) Str::uuid()]);
+    Asset::query()->findOrFail($twin['asset_id'])->directories()->attach($dest['folder_id']);
+    expect(($this->ok)('move', ['asset_id' => $twin['asset_id'], 'folder_id' => $dest['folder_id']])['moved'])->toBeTrue();
+    expect(array_column(($this->ok)('get_asset', ['asset_id' => $twin['asset_id']])['folders'], 'folder_id'))->toBe([$dest['folder_id']]);
+    // Moved into the folder that already owns its path, it drops the extra link and keeps its name.
+    $home = ($this->ok)('save', ['local_path' => ($this->png)('h.png'), 'folder_id' => $dest['folder_id'], 'producer' => ['tool' => 'blender'], 'request_id' => (string) Str::uuid()]);
+    $named = ($this->ok)('get_asset', ['asset_id' => $home['asset_id']])['file_name'];
+    Asset::query()->findOrFail($home['asset_id'])->directories()->attach((int) $this->folder->id);
+    expect(($this->ok)('move', ['asset_id' => $home['asset_id'], 'folder_id' => $dest['folder_id']])['moved'])->toBeTrue();
+    $after = ($this->ok)('get_asset', ['asset_id' => $home['asset_id']]);
+    expect(array_column($after['folders'], 'folder_id'))->toBe([$dest['folder_id']])->and($after['file_name'])->toBe($named);
+
+    expect(($this->ok)('trash', ['asset_id' => $saved['asset_id']])['trashed'])->toBeTrue();
+    [, $error] = ($this->call)('get_asset', ['asset_id' => $saved['asset_id']]);
+    expect($error)->toBe('Not found.');
+
+    expect(($this->ok)('restore', ['asset_id' => $saved['asset_id']])['restored'])->toBeTrue();
+    expect(($this->ok)('get_asset', ['asset_id' => $saved['asset_id']])['asset_id'])->toBe($saved['asset_id']);
 });
 
 it('never writes a copy inside The Mothership\'s storage', function () {

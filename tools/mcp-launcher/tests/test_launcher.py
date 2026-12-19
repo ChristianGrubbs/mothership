@@ -26,7 +26,8 @@ FAKE_PHP = os.path.join(HERE, "fake_php.py")
 LIBRARY_TOOLS = [
     "library_search", "library_list_folders", "library_create_folder", "library_get_asset",
     "library_list_stack", "library_fetch", "library_save", "library_update", "library_vectorize",
-    "library_vectorization",
+    "library_vectorization", "library_set_cover", "library_remove_stack_file", "library_move", "library_trash",
+    "library_restore",
 ]
 REQUEST_ID = "00000000-0000-4000-8000-000000000001"
 OTHER_REQUEST_ID = "00000000-0000-4000-8000-000000000002"
@@ -278,6 +279,43 @@ class CallTest(LauncherCase):
 
         self.assert_refused(result, "The Mothership is not answering right now (HTTP 504). Try again shortly.")
         self.assertEqual(3, len(self.site.tool_calls("search")))
+
+    def test_a_delete_is_sent_once_and_an_unconfirmed_answer_says_so(self):
+        self.site.script("trash", (502, b"<html>Bad gateway</html>", {"Retry-After": "0"}))
+        result = self.session().call("library_trash", {"asset_id": 7})
+
+        self.assert_refused(result, "did not confirm library_trash")
+        self.assertEqual(1, len(self.site.tool_calls("trash")))
+
+        # A server error, an answer that is not JSON, an empty 200 or a cut one: each sent once, each unconfirmed.
+        for answer in (
+            (500, {"message": "Server Error"}),
+            (503, {"error": "The Mothership is busy."}),
+            (204, b""),
+            (202, {"result": {}}),
+            (200, b"<html>ok</html>"),
+            (200, {"success": True}),
+        ):
+            before = len(self.site.tool_calls("remove_stack_file"))
+            self.site.script("remove_stack_file", answer)
+            result = self.session().call("library_remove_stack_file", {"asset_id": 7, "file_id": 9})
+            self.assert_refused(result, "did not confirm library_remove_stack_file")
+            self.assertEqual(before + 1, len(self.site.tool_calls("remove_stack_file")))
+        self.site.cut_answers["trash"] = 1
+        before = len(self.site.tool_calls("trash"))
+        result = self.session().call("library_trash", {"asset_id": 7})
+        self.assert_refused(result, "did not confirm library_trash")
+        self.assertEqual(before + 1, len(self.site.tool_calls("trash")))
+
+        before = len(self.site.tool_calls("remove_stack_file"))
+        self.site.script(
+            "remove_stack_file",
+            (429, {"message": "Too Many Attempts."}, {"Retry-After": "0"}),
+            (200, {"result": {"asset_id": 7, "removed_file_id": 9, "files_left": 1, "permanent": True}}),
+        )
+        result = self.session().call("library_remove_stack_file", {"asset_id": 7, "file_id": 9})
+        self.assertNotIn("isError", result)
+        self.assertEqual(before + 2, len(self.site.tool_calls("remove_stack_file")))
 
     def test_a_busy_refusal_from_the_app_is_passed_on_not_retried(self):
         message = "The Mothership is busy finishing an earlier save. Try again shortly with the same request_id."

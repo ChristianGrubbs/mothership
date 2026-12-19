@@ -223,18 +223,30 @@ class AttachmentLedger
      * from the promoted file: its type, size and extension, and a Library name with that extension. The
      * card's thumbnail and preview follow, since they are keyed by the current original's bytes.
      */
-    public function promote(Asset $asset, int $attachmentId, ?array $memberState = null): Asset
+    /**
+     * A caller that chose a file by id (the library_set_cover tool) passes it as $expectedFileId: under the lock, a slot
+     * whose current revision is no longer that file answers 409, whether or not the slot is already the representative.
+     * $changed tells it, from the locked state, whether the roles were swapped, and $displacedFileId which file the
+     * swap took the cover from (null when nothing changed or there was no cover).
+     */
+    public function promote(Asset $asset, int $attachmentId, ?array $memberState = null, ?int $expectedFileId = null, ?bool &$changed = null, ?int &$displacedFileId = null): Asset
     {
         // The capture the incoming file already has is looked up before any row is locked: it asks the disk.
         $incomingSha = AssetFile::where('attachment_id', $attachmentId)->where('dam_asset_id', $asset->id)->where('is_current', true)->with('fileObject')->first()?->fileObject?->sha256;
         $adoptable = $memberState === null ? ModelFileThumbnailService::adoptable(sha256: $incomingSha, assetId: (int) $asset->id) : [];
 
-        $promoted = DB::transaction(function () use ($asset, $attachmentId, $adoptable, $incomingSha, $memberState): ?Asset {
+        $displacedFileId = null;
+        $promoted = DB::transaction(function () use ($asset, $attachmentId, $adoptable, $incomingSha, $memberState, $expectedFileId, &$displacedFileId): ?Asset {
             $locked = Asset::whereKey($asset->id)->lockedForGraph()->firstOrFail();
             $this->abortUnlessOwnAsset(asset: $locked);
             $slots = Attachment::where('dam_asset_id', $asset->id)->lockForUpdate()->get()->keyBy('id');
             $target = $slots->get($attachmentId);
             abort_if($target === null, 404);
+
+            if ($expectedFileId !== null) {
+                $current = AssetFile::where('attachment_id', $target->id)->where('is_current', true)->lockForUpdate()->value('id');
+                abort_if((int) $current !== $expectedFileId, 409, 'That file was replaced by a newer revision since it was listed. List the stack again and pass the current file_id.');
+            }
 
             if ($target->is_representative) {
                 return null;
@@ -249,6 +261,7 @@ class AttachmentLedger
             $representative = $slots->firstWhere('is_representative', true);
             $outgoing = $representative === null ? null
                 : AssetFile::where('attachment_id', $representative->id)->where('is_current', true)->lockForUpdate()->first();
+            $displacedFileId = $outgoing === null ? null : (int) $outgoing->id;
             $role = $target->role;
             $object = $incoming->fileObject;
             // Before any write: describing a zip can refuse it (classify()).
@@ -290,6 +303,7 @@ class AttachmentLedger
             return $locked;
         });
 
+        $changed = $promoted !== null;
         if ($promoted === null) {
             return $asset->fresh();
         }

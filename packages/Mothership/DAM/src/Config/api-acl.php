@@ -45,6 +45,11 @@ return [
         'route' => 'admin.api.dam.assets.destroy',
         'sort'  => 2,
     ], [
+        'key'   => 'api.dam.assets.delete',
+        'name'  => 'dam::app.admin.acl.delete',
+        'route' => 'admin.api.dam.library_tools.trash',
+        'sort'  => 2,
+    ], [
         'key'   => 'api.dam.assets.upload',
         'name'  => 'dam::app.admin.acl.upload',
         'route' => 'admin.api.dam.assets.upload',
@@ -167,9 +172,19 @@ return [
         'route' => 'admin.api.dam.assets.files.destroy',
         'sort'  => 3,
     ], [
+        'key'   => 'api.dam.assets.files.destroy',
+        'name'  => 'dam::app.admin.acl.delete',
+        'route' => 'admin.api.dam.library_tools.remove_stack_file',
+        'sort'  => 3,
+    ], [
         'key'   => 'api.dam.assets.files.promote',
         'name'  => 'dam::app.admin.acl.promote',
         'route' => 'admin.api.dam.assets.attachments.promote',
+        'sort'  => 4,
+    ], [
+        'key'   => 'api.dam.assets.files.promote',
+        'name'  => 'dam::app.admin.acl.promote',
+        'route' => 'admin.api.dam.library_tools.set_cover',
         'sort'  => 4,
     ], [
         'key'   => 'api.dam.assets.files.update',
@@ -393,6 +408,11 @@ return [
         'route' => 'admin.api.dam.assets.mass_move',
         'sort'  => 13,
     ], [
+        'key'   => 'api.dam.assets.move',
+        'name'  => 'dam::app.admin.acl.move',
+        'route' => 'admin.api.dam.library_tools.move',
+        'sort'  => 13,
+    ], [
         'key'   => 'api.dam.assets.copy',
         'name'  => 'dam::app.admin.acl.copy',
         'route' => 'admin.api.dam.assets.copy',
@@ -458,6 +478,11 @@ return [
         'key'   => 'api.dam.trash.restore',
         'name'  => 'dam::app.admin.acl.restore-from-trash',
         'route' => 'admin.api.dam.trash.restore',
+        'sort'  => 2,
+    ], [
+        'key'   => 'api.dam.trash.restore',
+        'name'  => 'dam::app.admin.acl.restore-from-trash',
+        'route' => 'admin.api.dam.library_tools.restore',
         'sort'  => 2,
     ], [
         'key'   => 'api.dam.trash.purge',
