@@ -168,6 +168,8 @@ class LibraryTool extends Tool
     private function fields(): array
     {
         $assetId = ['asset_id' => [['type' => 'integer', 'minimum' => 1], true, ['required', 'integer', 'min:1']]];
+        // The tools that change or delete take only a JSON integer: `true` would pass `integer` and become id 1.
+        $strictAssetId = ['asset_id' => [['type' => 'integer', 'minimum' => 1], true, ['required', 'integer:strict', 'min:1']]];
         $afterId = ['after_id' => [['type' => 'integer', 'minimum' => 0, 'description' => 'The previous page\'s next_after_id; stop when it is null.'], false, ['sometimes', 'integer', 'min:0']]];
         $extension = ['extension' => [['type' => 'string', 'maxLength' => 16, 'description' => 'Only files of this type, such as png, blend or mp4.'], false, ['sometimes', 'string', 'max:16', 'regex:/^\.?[A-Za-z0-9]{1,15}$/']]];
         $tagList = fn (string $description): array => [['type' => 'array', 'maxItems' => 50, 'items' => ['type' => 'string', 'maxLength' => 100], 'description' => $description], false, ['sometimes', 'array', 'max:50'], ['*' => ['string', 'max:100']]];
@@ -272,18 +274,18 @@ class LibraryTool extends Tool
                 'tags_remove' => $tagList('Tags to remove.'),
             ],
             'set_cover', 'remove_stack_file' => [
-                ...$assetId,
-                'file_id' => [['type' => 'integer', 'minimum' => 1, 'description' => 'One file of this asset\'s stack, from library_list_stack.'], true, ['required', 'integer', 'min:1']],
+                ...$strictAssetId,
+                'file_id' => [['type' => 'integer', 'minimum' => 1, 'description' => 'One file of this asset\'s stack, from library_list_stack.'], true, ['required', 'integer:strict', 'min:1']],
             ],
             'move' => [
-                ...$assetId,
-                'folder_id' => [['type' => 'integer', 'minimum' => 1, 'description' => 'The destination folder, from library_list_folders.'], true, ['required', 'integer', 'min:1']],
+                ...$strictAssetId,
+                'folder_id' => [['type' => 'integer', 'minimum' => 1, 'description' => 'The destination folder, from library_list_folders.'], true, ['required', 'integer:strict', 'min:1']],
             ],
             'trash' => [
-                ...$assetId,
+                ...$strictAssetId,
                 'force' => [['type' => 'boolean', 'default' => false, 'description' => 'Trash it even when other assets depend on it. It still goes to Trash.'], false, ['sometimes', 'boolean']],
             ],
-            'restore' => $assetId,
+            'restore' => $strictAssetId,
             default   => throw new \LogicException('Unknown library action.'),
         };
     }

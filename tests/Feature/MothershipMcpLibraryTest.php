@@ -15,6 +15,7 @@ use Mothership\DAM\Jobs\VectorizeImage;
 use Mothership\DAM\Mcp\LibraryTool;
 use Mothership\DAM\Mcp\MothershipServer;
 use Mothership\DAM\Models\Asset;
+use Mothership\DAM\Models\AssetFile;
 use Mothership\DAM\Models\AssetRelationship;
 use Mothership\DAM\Models\Directory;
 use Mothership\DAM\Services\DirectoryPermissionService;
@@ -313,6 +314,23 @@ it('refuses stack edits to an account without the permission', function () {
     }
     [, $error] = ($this->call)('trash', ['asset_id' => $saved['asset_id']]);
     expect($error)->toContain('cannot do this');
+    // The Files tab needs dam.asset.edit as well as the action's own permission; so do the tools.
+    $partial = hubMember($this->folder, ['dam', 'dam.asset', 'dam.asset.view', 'dam.asset.download', 'dam.asset.update', 'dam.asset.files.destroy']);
+    config(['mothership-mcp.user_id' => (int) $partial->id]);
+    foreach (['set_cover', 'remove_stack_file'] as $tool) {
+        [, $error] = ($this->call)($tool, ['asset_id' => $saved['asset_id'], 'file_id' => $member['file_id']]);
+        expect($error)->toContain('cannot do this');
+    }
+    expect(Asset::query()->whereKey($saved['asset_id'])->exists())->toBeTrue();
+    expect(AssetFile::query()->whereKey($member['file_id'])->exists())->toBeTrue();
+});
+
+it('takes only a JSON integer as the id of a change that deletes', function () {
+    $saved = ($this->ok)('save', ['local_path' => ($this->png)('b.png'), 'folder_id' => (int) $this->folder->id, 'producer' => ['tool' => 'blender'], 'request_id' => (string) Str::uuid()]);
+    foreach ([['trash', ['asset_id' => true]], ['remove_stack_file', ['asset_id' => $saved['asset_id'], 'file_id' => true]], ['move', ['asset_id' => true, 'folder_id' => (int) $this->folder->id]]] as [$tool, $arguments]) {
+        [, $error] = ($this->call)($tool, $arguments);
+        expect($error)->not->toBeNull();
+    }
     expect(Asset::query()->whereKey($saved['asset_id'])->exists())->toBeTrue();
 });
 
@@ -320,8 +338,12 @@ it('moves an asset, sends it to Trash and restores it', function () {
     $dest = ($this->ok)('create_folder', ['parent_id' => (int) $this->folder->id, 'name' => 'Finals']);
     $saved = ($this->ok)('save', ['local_path' => ($this->png)('m.png'), 'folder_id' => (int) $this->folder->id, 'producer' => ['tool' => 'blender'], 'request_id' => (string) Str::uuid()]);
 
-    expect(($this->ok)('move', ['asset_id' => $saved['asset_id'], 'folder_id' => $dest['folder_id']])['folder_id'])->toBe($dest['folder_id']);
-    expect(array_column(($this->ok)('get_asset', ['asset_id' => $saved['asset_id']])['folders'], 'folder_id'))->toBe([$dest['folder_id']]);
+    expect(($this->ok)('move', ['asset_id' => $saved['asset_id'], 'folder_id' => $dest['folder_id']])['moved'])->toBeTrue();
+    $moved = ($this->ok)('get_asset', ['asset_id' => $saved['asset_id']]);
+    expect(array_column($moved['folders'], 'folder_id'))->toBe([$dest['folder_id']]);
+    // A repeat (or a retry after a lost answer) changes nothing, not even the name.
+    expect(($this->ok)('move', ['asset_id' => $saved['asset_id'], 'folder_id' => $dest['folder_id']])['moved'])->toBeFalse();
+    expect(($this->ok)('get_asset', ['asset_id' => $saved['asset_id']])['file_name'])->toBe($moved['file_name']);
 
     expect(($this->ok)('trash', ['asset_id' => $saved['asset_id']])['trashed'])->toBeTrue();
     [, $error] = ($this->call)('get_asset', ['asset_id' => $saved['asset_id']]);

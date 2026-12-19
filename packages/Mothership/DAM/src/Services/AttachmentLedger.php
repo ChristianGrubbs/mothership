@@ -223,13 +223,13 @@ class AttachmentLedger
      * from the promoted file: its type, size and extension, and a Library name with that extension. The
      * card's thumbnail and preview follow, since they are keyed by the current original's bytes.
      */
-    public function promote(Asset $asset, int $attachmentId, ?array $memberState = null): Asset
+    public function promote(Asset $asset, int $attachmentId, ?array $memberState = null, ?int $expectedFileId = null): Asset
     {
         // The capture the incoming file already has is looked up before any row is locked: it asks the disk.
         $incomingSha = AssetFile::where('attachment_id', $attachmentId)->where('dam_asset_id', $asset->id)->where('is_current', true)->with('fileObject')->first()?->fileObject?->sha256;
         $adoptable = $memberState === null ? ModelFileThumbnailService::adoptable(sha256: $incomingSha, assetId: (int) $asset->id) : [];
 
-        $promoted = DB::transaction(function () use ($asset, $attachmentId, $adoptable, $incomingSha, $memberState): ?Asset {
+        $promoted = DB::transaction(function () use ($asset, $attachmentId, $adoptable, $incomingSha, $memberState, $expectedFileId): ?Asset {
             $locked = Asset::whereKey($asset->id)->lockedForGraph()->firstOrFail();
             $this->abortUnlessOwnAsset(asset: $locked);
             $slots = Attachment::where('dam_asset_id', $asset->id)->lockForUpdate()->get()->keyBy('id');
@@ -246,6 +246,9 @@ class AttachmentLedger
 
             $incoming = AssetFile::where('attachment_id', $target->id)->where('is_current', true)
                 ->with('fileObject')->lockForUpdate()->firstOrFail();
+            // A caller that chose a file by id (the library_set_cover tool) promotes that file or nothing: a slot
+            // whose current revision changed since it was chosen answers 409 instead of promoting the replacement.
+            abort_if($expectedFileId !== null && (int) $incoming->id !== $expectedFileId, 409, 'That file was replaced by a newer revision since it was listed. List the stack again and pass the current file_id.');
             $representative = $slots->firstWhere('is_representative', true);
             $outgoing = $representative === null ? null
                 : AssetFile::where('attachment_id', $representative->id)->where('is_current', true)->lockForUpdate()->first();

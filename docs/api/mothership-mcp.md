@@ -44,8 +44,10 @@ runs one copy per open agent session, and at about 100 MB of PHP per copy that i
   the Keychain. The token is kept in the Keychain until 60 seconds before it expires, and a refresh happens under a lock
   file in `MOTHERSHIP_MCP_STATE_DIR`, so concurrent sessions sign in once. A 401 signs in again once.
 - **Retries.** A dropped connection, a 429, 502 or 504, and a 503 that is not the app's own refusal are tried up to three
-  times in all, waiting for `Retry-After` (at most 30 seconds) or else 1 then 2 seconds. Every tool is safe to retry:
-  `library_save` and `library_vectorize` replay their `request_id`. Redirects are never followed.
+  times in all, waiting for `Retry-After` (at most 30 seconds) or else 1 then 2 seconds. These tools are safe to retry:
+  `library_save` and `library_vectorize` replay their `request_id`, and a repeated `library_move` changes nothing.
+  `library_remove_stack_file` and `library_trash` are sent once (a 429 is still retried): when their answer is lost, the
+  tool says the outcome is unconfirmed, so check the stack or the asset before calling again. Redirects are never followed.
 - **Files in.** For `library_save` and `library_vectorize` with `local_path`, the launcher applies the server's rules for
   `local_path` on this machine, copies the file to a private snapshot, checks the original did not change while it was
   read, and sends the snapshot as the multipart field `file` with the arguments as the JSON field `arguments`. The file's

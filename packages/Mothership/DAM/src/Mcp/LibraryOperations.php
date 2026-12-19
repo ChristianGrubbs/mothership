@@ -1321,13 +1321,13 @@ class LibraryOperations
      */
     private function setCover(Admin $actor, array $arguments): array
     {
-        abort_unless($this->can(actor: $actor, permission: 'dam.asset.update'), 403);
+        abort_unless($this->can(actor: $actor, permission: 'dam.asset.edit') && $this->can(actor: $actor, permission: 'dam.asset.update'), 403);
         [$asset, $file] = $this->stackFile(actor: $actor, arguments: $arguments);
         $previous = $this->members->forAsset(asset: $asset)->first(fn (AssetFile $member): bool => (bool) $member->attachment?->is_representative);
         $changed = ! $file->attachment?->is_representative;
         if ($changed) {
             try {
-                $this->ledger->promote(asset: $asset, attachmentId: (int) $file->attachment_id);
+                $this->ledger->promote(asset: $asset, attachmentId: (int) $file->attachment_id, expectedFileId: (int) $file->id);
             } catch (ValidationException $e) {
                 throw new LibraryFailure((string) collect($e->errors())->flatten()->first());
             }
@@ -1352,7 +1352,7 @@ class LibraryOperations
      */
     private function removeStackFile(Admin $actor, array $arguments): array
     {
-        abort_unless($this->can(actor: $actor, permission: 'dam.asset.files.destroy'), 403);
+        abort_unless($this->can(actor: $actor, permission: 'dam.asset.edit') && $this->can(actor: $actor, permission: 'dam.asset.files.destroy'), 403);
         [$asset, $file] = $this->stackFile(actor: $actor, arguments: $arguments);
         if ($file->attachment?->is_representative) {
             throw new LibraryFailure('This file is the asset\'s cover. Make another stack file the cover with library_set_cover first, then remove this one.');
@@ -1394,13 +1394,22 @@ class LibraryOperations
     /** Moves one asset to another folder through the REST move (the Library's own move, its checks and its rename rule). */
     private function move(Admin $actor, array $arguments): array
     {
+        abort_unless($this->can(actor: $actor, permission: 'dam.asset.moved'), 403);
+        $asset = $this->access->for(context: AccessContext::forAdmin(admin: $actor, purpose: AccessContext::PURPOSE_EDIT), asset: (int) $arguments['asset_id'])->allowedOrFail();
+        // Already there (a repeated call, or a retry after a lost answer): moving again would count the asset's own name
+        // as taken and rename it, so it answers moved: false and changes nothing.
+        if (DB::table('dam_asset_directory')->where('asset_id', (int) $asset->id)->where('directory_id', (int) $arguments['folder_id'])->exists()) {
+            MothershipLog::decision(event: 'move', loc: 'LibraryOperations::move', ctx: ['outcome' => 'already_there']);
+
+            return ['asset_id' => (int) $asset->id, 'folder_id' => (int) $arguments['folder_id'], 'moved' => false, 'message' => 'The asset is already in that folder.'];
+        }
         $data = $this->relay(fn (): JsonResponse => app(ReorganizeController::class)->moveAsset(
             request: Request::create(uri: '/', method: 'POST', parameters: ['target_directory_id' => (int) $arguments['folder_id']]),
             id: (int) $arguments['asset_id'],
         ));
         MothershipLog::decision(event: 'move', loc: 'LibraryOperations::move', ctx: ['outcome' => 'moved']);
 
-        return ['asset_id' => (int) $arguments['asset_id'], 'folder_id' => (int) $arguments['folder_id'], 'message' => $data['message'] ?? null];
+        return ['asset_id' => (int) $asset->id, 'folder_id' => (int) $arguments['folder_id'], 'moved' => true, 'message' => $data['message'] ?? null];
     }
 
     /** Sends one asset to Trash through the REST delete: restorable with library_restore for 30 days. */

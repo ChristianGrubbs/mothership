@@ -280,6 +280,22 @@ class CallTest(LauncherCase):
         self.assert_refused(result, "The Mothership is not answering right now (HTTP 504). Try again shortly.")
         self.assertEqual(3, len(self.site.tool_calls("search")))
 
+    def test_a_delete_is_sent_once_and_an_unconfirmed_answer_says_so(self):
+        self.site.script("trash", (502, b"<html>Bad gateway</html>", {"Retry-After": "0"}))
+        result = self.session().call("library_trash", {"asset_id": 7})
+
+        self.assert_refused(result, "did not confirm library_trash")
+        self.assertEqual(1, len(self.site.tool_calls("trash")))
+
+        self.site.script(
+            "remove_stack_file",
+            (429, {"message": "Too Many Attempts."}, {"Retry-After": "0"}),
+            (200, {"result": {"asset_id": 7, "removed_file_id": 9, "files_left": 1, "permanent": True}}),
+        )
+        result = self.session().call("library_remove_stack_file", {"asset_id": 7, "file_id": 9})
+        self.assertNotIn("isError", result)
+        self.assertEqual(2, len(self.site.tool_calls("remove_stack_file")))
+
     def test_a_busy_refusal_from_the_app_is_passed_on_not_retried(self):
         message = "The Mothership is busy finishing an earlier save. Try again shortly with the same request_id."
         self.site.script("save", (503, {"error": message}))
