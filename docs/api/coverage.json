@@ -1,7 +1,7 @@
 {
-  "accounted": 1632,
+  "accounted": 1637,
   "counts": {
-    "api": 308,
+    "api": 313,
     "authentication": 10,
     "head-alias": 501,
     "health": 1,
@@ -12,7 +12,7 @@
     "unsupported": 0
   },
   "missing": [],
-  "registered": 1632,
+  "registered": 1637,
   "routes": [
     {
       "id": "DELETE * /admin/ai-agent/agents/{id}",
@@ -7345,12 +7345,37 @@
       "reason": "Supported DAM integration operation: the local mothership launcher's library tools."
     },
     {
+      "id": "POST * /api/v1/rest/library/tools/move",
+      "kind": "api",
+      "reason": "Supported DAM integration operation: the local mothership launcher's library tools."
+    },
+    {
+      "id": "POST * /api/v1/rest/library/tools/remove_stack_file",
+      "kind": "api",
+      "reason": "Supported DAM integration operation: the local mothership launcher's library tools."
+    },
+    {
+      "id": "POST * /api/v1/rest/library/tools/restore",
+      "kind": "api",
+      "reason": "Supported DAM integration operation: the local mothership launcher's library tools."
+    },
+    {
       "id": "POST * /api/v1/rest/library/tools/save",
       "kind": "api",
       "reason": "Supported DAM integration operation: the local mothership launcher's library tools."
     },
     {
       "id": "POST * /api/v1/rest/library/tools/search",
+      "kind": "api",
+      "reason": "Supported DAM integration operation: the local mothership launcher's library tools."
+    },
+    {
+      "id": "POST * /api/v1/rest/library/tools/set_cover",
+      "kind": "api",
+      "reason": "Supported DAM integration operation: the local mothership launcher's library tools."
+    },
+    {
+      "id": "POST * /api/v1/rest/library/tools/trash",
       "kind": "api",
       "reason": "Supported DAM integration operation: the local mothership launcher's library tools."
     },

@@ -33,7 +33,7 @@ use Mothership\User\Models\Admin;
  * scope of each tool's REST twin. The server never opens a path the caller names: a file to save comes with the call.
  */
 
-const LIBRARY_REST_KEYS = [...HUB_MEMBER_KEYS, 'dam.asset.files.store', 'dam.asset.edit', 'dam.asset.update', 'dam.asset.tag', 'dam.asset.relationships.store', 'dam.directory', 'dam.directory.store'];
+const LIBRARY_REST_KEYS = [...HUB_MEMBER_KEYS, 'dam.asset.files.store', 'dam.asset.files.destroy', 'dam.asset.destroy', 'dam.trash', 'dam.trash.restore', 'dam.asset.edit', 'dam.asset.update', 'dam.asset.tag', 'dam.asset.relationships.store', 'dam.directory', 'dam.directory.store'];
 
 /** Bearer headers for $admin's own API key: every scope, or only $permissions. */
 function libraryToolHeaders(Admin $admin, string $permissionType = 'all', ?array $permissions = null): array
@@ -112,6 +112,29 @@ it('refuses a library tool without the scope of its REST twin, and runs it with 
     $this->flushHeaders();
     app('auth')->forgetGuards();
     $this->postJson(route('admin.api.dam.library_tools.search'), [], ['Accept' => 'application/json'])->assertUnauthorized();
+});
+
+it('sets a cover, removes a stack file, trashes and restores over REST behind each REST twin\'s scope', function () {
+    $path = ($this->png)('cover.png');
+    $asset = ($this->send)('admin.api.dam.library_tools.save', ($this->saveArguments)($path), $path)->assertOk()->json('result.asset_id');
+    $second = ($this->png)('cover-v2.png', 24);
+    $next = ($this->send)('admin.api.dam.library_tools.save', [...array_diff_key(($this->saveArguments)($second), ['folder_id' => 0]), 'stack_asset_id' => $asset], $second)->assertOk()->json('result.file_id');
+    $old = collect(($this->send)('admin.api.dam.library_tools.list_stack', ['asset_id' => $asset])->json('result.files'))->firstWhere('is_cover', true)['file_id'];
+
+    $viewer = libraryToolHeaders(hubMember($this->folder, LIBRARY_REST_KEYS), 'custom', ['api.dam', 'api.dam.assets']);
+    ($this->send)('admin.api.dam.library_tools.set_cover', ['asset_id' => $asset, 'file_id' => $next], null, $viewer)->assertForbidden();
+    ($this->send)('admin.api.dam.library_tools.remove_stack_file', ['asset_id' => $asset, 'file_id' => $old], null, $viewer)->assertForbidden();
+    ($this->send)('admin.api.dam.library_tools.trash', ['asset_id' => $asset], null, $viewer)->assertForbidden();
+
+    // The api guard keeps the last key's admin between test requests.
+    app('auth')->forgetGuards();
+    ($this->send)('admin.api.dam.library_tools.set_cover', ['asset_id' => $asset, 'file_id' => $next])->assertOk()->assertJsonPath('result.changed', true);
+    ($this->send)('admin.api.dam.library_tools.remove_stack_file', ['asset_id' => $asset, 'file_id' => $old])->assertOk()->assertJsonPath('result.files_left', 1);
+    ($this->send)('admin.api.dam.library_tools.remove_stack_file', ['asset_id' => $asset, 'file_id' => $next])->assertStatus(422);
+    ($this->send)('admin.api.dam.library_tools.trash', ['asset_id' => $asset])->assertOk()->assertJsonPath('result.trashed', true);
+    expect(Asset::query()->whereKey($asset)->exists())->toBeFalse();
+    ($this->send)('admin.api.dam.library_tools.restore', ['asset_id' => $asset])->assertOk()->assertJsonPath('result.restored', true);
+    expect(Asset::query()->whereKey($asset)->exists())->toBeTrue();
 });
 
 it('returns the first asset for a repeated request_id instead of saving a second', function () {

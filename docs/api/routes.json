@@ -25032,6 +25032,63 @@
         "source": "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php"
     },
     {
+        "id": "POST * /api/v1/rest/library/tools/move",
+        "method": "POST",
+        "domain": "*",
+        "uri": "/api/v1/rest/library/tools/move",
+        "name": "admin.api.dam.library_tools.move",
+        "action": "Mothership\\DAM\\Http\\Controllers\\API\\Library\\LibraryToolController@call",
+        "middleware": [
+            "api",
+            "auth:api",
+            "api.scope",
+            "accept.json",
+            "request.locale"
+        ],
+        "wheres": {
+            "id": "[0-9]+"
+        },
+        "source": "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php"
+    },
+    {
+        "id": "POST * /api/v1/rest/library/tools/remove_stack_file",
+        "method": "POST",
+        "domain": "*",
+        "uri": "/api/v1/rest/library/tools/remove_stack_file",
+        "name": "admin.api.dam.library_tools.remove_stack_file",
+        "action": "Mothership\\DAM\\Http\\Controllers\\API\\Library\\LibraryToolController@call",
+        "middleware": [
+            "api",
+            "auth:api",
+            "api.scope",
+            "accept.json",
+            "request.locale"
+        ],
+        "wheres": {
+            "id": "[0-9]+"
+        },
+        "source": "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php"
+    },
+    {
+        "id": "POST * /api/v1/rest/library/tools/restore",
+        "method": "POST",
+        "domain": "*",
+        "uri": "/api/v1/rest/library/tools/restore",
+        "name": "admin.api.dam.library_tools.restore",
+        "action": "Mothership\\DAM\\Http\\Controllers\\API\\Library\\LibraryToolController@call",
+        "middleware": [
+            "api",
+            "auth:api",
+            "api.scope",
+            "accept.json",
+            "request.locale"
+        ],
+        "wheres": {
+            "id": "[0-9]+"
+        },
+        "source": "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php"
+    },
+    {
         "id": "POST * /api/v1/rest/library/tools/save",
         "method": "POST",
         "domain": "*",
@@ -25056,6 +25113,44 @@
         "domain": "*",
         "uri": "/api/v1/rest/library/tools/search",
         "name": "admin.api.dam.library_tools.search",
+        "action": "Mothership\\DAM\\Http\\Controllers\\API\\Library\\LibraryToolController@call",
+        "middleware": [
+            "api",
+            "auth:api",
+            "api.scope",
+            "accept.json",
+            "request.locale"
+        ],
+        "wheres": {
+            "id": "[0-9]+"
+        },
+        "source": "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php"
+    },
+    {
+        "id": "POST * /api/v1/rest/library/tools/set_cover",
+        "method": "POST",
+        "domain": "*",
+        "uri": "/api/v1/rest/library/tools/set_cover",
+        "name": "admin.api.dam.library_tools.set_cover",
+        "action": "Mothership\\DAM\\Http\\Controllers\\API\\Library\\LibraryToolController@call",
+        "middleware": [
+            "api",
+            "auth:api",
+            "api.scope",
+            "accept.json",
+            "request.locale"
+        ],
+        "wheres": {
+            "id": "[0-9]+"
+        },
+        "source": "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php"
+    },
+    {
+        "id": "POST * /api/v1/rest/library/tools/trash",
+        "method": "POST",
+        "domain": "*",
+        "uri": "/api/v1/rest/library/tools/trash",
+        "name": "admin.api.dam.library_tools.trash",
         "action": "Mothership\\DAM\\Http\\Controllers\\API\\Library\\LibraryToolController@call",
         "middleware": [
             "api",

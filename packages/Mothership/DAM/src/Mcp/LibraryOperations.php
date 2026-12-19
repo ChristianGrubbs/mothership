@@ -5,8 +5,13 @@ namespace Mothership\DAM\Mcp;
 use Illuminate\Contracts\Database\LostConnectionDetector;
 use Illuminate\Database\DeadlockException;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+use Mothership\DAM\Http\Controllers\API\Asset\AssetController as RestAssetController;
+use Mothership\DAM\Http\Controllers\API\Asset\ReorganizeController;
 use Mothership\DAM\Models\Asset;
 use Mothership\DAM\Models\AssetFile;
 use Mothership\DAM\Models\AssetRelationship;
@@ -22,6 +27,8 @@ use Mothership\DAM\Rules\TagNameRule;
 use Mothership\DAM\Services\Access\AccessContext;
 use Mothership\DAM\Services\Access\AccessModel;
 use Mothership\DAM\Services\Access\AssetAccessDecision;
+use Mothership\DAM\Services\AssetDeletionService;
+use Mothership\DAM\Services\AttachmentLedger;
 use Mothership\DAM\Services\ChunkUploadService;
 use Mothership\DAM\Services\ContentStore;
 use Mothership\DAM\Services\CreativeHub\CreativeHubSaver;
@@ -69,6 +76,7 @@ class LibraryOperations
         private DirectoryRepository $directoryRepository,
         private AssetTagWriter $tags,
         private ChunkUploadService $chunks,
+        private AttachmentLedger $ledger,
     ) {}
 
     /**
@@ -80,17 +88,22 @@ class LibraryOperations
         $actor = $actor === null ? $this->actor() : $this->signIn(actor: $actor);
 
         return match ($operation) {
-            'search'        => $this->search(actor: $actor, arguments: $arguments),
-            'list_folders'  => $this->listFolders(actor: $actor, arguments: $arguments),
-            'create_folder' => $this->createFolder(actor: $actor, arguments: $arguments),
-            'get_asset'     => $this->getAsset(actor: $actor, arguments: $arguments),
-            'list_stack'    => $this->listStack(actor: $actor, arguments: $arguments),
-            'fetch'         => $this->fetch(actor: $actor, arguments: $arguments),
-            'save'          => $this->save(actor: $actor, arguments: $arguments),
-            'update'        => $this->update(actor: $actor, arguments: $arguments),
-            'vectorize'     => $this->vectorize(actor: $actor, arguments: $arguments),
-            'vectorization' => $this->vectorization(actor: $actor, arguments: $arguments),
-            default         => throw new LibraryFailure('Unknown library operation.'),
+            'search'            => $this->search(actor: $actor, arguments: $arguments),
+            'list_folders'      => $this->listFolders(actor: $actor, arguments: $arguments),
+            'create_folder'     => $this->createFolder(actor: $actor, arguments: $arguments),
+            'get_asset'         => $this->getAsset(actor: $actor, arguments: $arguments),
+            'list_stack'        => $this->listStack(actor: $actor, arguments: $arguments),
+            'fetch'             => $this->fetch(actor: $actor, arguments: $arguments),
+            'save'              => $this->save(actor: $actor, arguments: $arguments),
+            'update'            => $this->update(actor: $actor, arguments: $arguments),
+            'set_cover'         => $this->setCover(actor: $actor, arguments: $arguments),
+            'remove_stack_file' => $this->removeStackFile(actor: $actor, arguments: $arguments),
+            'move'              => $this->move(actor: $actor, arguments: $arguments),
+            'trash'             => $this->trash(actor: $actor, arguments: $arguments),
+            'restore'           => $this->restore(actor: $actor, arguments: $arguments),
+            'vectorize'         => $this->vectorize(actor: $actor, arguments: $arguments),
+            'vectorization'     => $this->vectorization(actor: $actor, arguments: $arguments),
+            default             => throw new LibraryFailure('Unknown library operation.'),
         };
     }
 
@@ -1299,6 +1312,139 @@ class LibraryOperations
             'title'    => $asset->title,
             'tags'     => $asset->tags()->orderBy('dam_tags.name')->pluck('dam_tags.name')->values()->all(),
         ];
+    }
+
+    /**
+     * Makes one stack file the asset's cover, as the Files tab's "Make cover" does (AttachmentLedger::promote): the
+     * old cover stays in the stack under the promoted file's role, and every file keeps its file_id. A file that is
+     * already the cover answers changed: false.
+     */
+    private function setCover(Admin $actor, array $arguments): array
+    {
+        abort_unless($this->can(actor: $actor, permission: 'dam.asset.update'), 403);
+        [$asset, $file] = $this->stackFile(actor: $actor, arguments: $arguments);
+        $previous = $this->members->forAsset(asset: $asset)->first(fn (AssetFile $member): bool => (bool) $member->attachment?->is_representative);
+        $changed = ! $file->attachment?->is_representative;
+        if ($changed) {
+            try {
+                $this->ledger->promote(asset: $asset, attachmentId: (int) $file->attachment_id);
+            } catch (ValidationException $e) {
+                throw new LibraryFailure((string) collect($e->errors())->flatten()->first());
+            }
+        }
+        MothershipLog::decision(event: 'set_cover', loc: 'LibraryOperations::setCover', ctx: ['outcome' => $changed ? 'promoted' : 'unchanged']);
+        $asset->refresh();
+
+        return [
+            'asset_id'               => (int) $asset->id,
+            'cover_file_id'          => (int) $file->id,
+            'previous_cover_file_id' => $previous === null ? null : (int) $previous->id,
+            'changed'                => $changed,
+            'file_name'              => (string) $asset->file_name,
+            'next'                   => 'The asset now shows this file. The previous cover is still in the stack; remove it with library_remove_stack_file if it is no longer wanted.',
+        ];
+    }
+
+    /**
+     * Deletes one file from an asset's stack for good, as the Files tab's remove does (AttachmentLedger::remove): it
+     * does not go to Trash. The cover cannot be removed (make another file the cover first), nor a file that other
+     * records depend on (an earlier version, the source of a generated output, a slot with older revisions).
+     */
+    private function removeStackFile(Admin $actor, array $arguments): array
+    {
+        abort_unless($this->can(actor: $actor, permission: 'dam.asset.files.destroy'), 403);
+        [$asset, $file] = $this->stackFile(actor: $actor, arguments: $arguments);
+        if ($file->attachment?->is_representative) {
+            throw new LibraryFailure('This file is the asset\'s cover. Make another stack file the cover with library_set_cover first, then remove this one.');
+        }
+        $label = StackFileName::fileName(file: $file, asset: $asset);
+        $tombstones = $this->ledger->remove(asset: $asset, assetFileId: (int) $file->id);
+        try {
+            app(AssetDeletionService::class)->processPendingFileDeletions($tombstones);
+        } catch (\Throwable) {
+            // Logged by the service with its tombstone kept for the retry sweep, as the REST route does.
+        }
+        MothershipLog::decision(event: 'remove_stack_file', loc: 'LibraryOperations::removeStackFile', ctx: ['outcome' => 'removed']);
+
+        return [
+            'asset_id'        => (int) $asset->id,
+            'removed_file_id' => (int) $file->id,
+            'label'           => $label,
+            'files_left'      => $this->members->forAsset(asset: $asset->refresh())->count(),
+            'permanent'       => true,
+        ];
+    }
+
+    /**
+     * The asset and one current stack file of it, or 404 alike for a hidden asset and a file that is not its member.
+     *
+     * @return array{0: Asset, 1: AssetFile}
+     */
+    private function stackFile(Admin $actor, array $arguments): array
+    {
+        $asset = $this->access->for(context: AccessContext::forAdmin(admin: $actor, purpose: AccessContext::PURPOSE_EDIT), asset: (int) $arguments['asset_id'])->allowedOrFail();
+        abort_if($asset->isMerged(), 409, 'This asset was merged into another asset; work on that asset\'s stack instead.');
+        $file = $this->members->findFile(asset: $asset, fileId: (int) $arguments['file_id']);
+        abort_if($file === null, 404);
+        $file->loadMissing('attachment');
+
+        return [$asset, $file];
+    }
+
+    /** Moves one asset to another folder through the REST move (the Library's own move, its checks and its rename rule). */
+    private function move(Admin $actor, array $arguments): array
+    {
+        $data = $this->relay(fn (): JsonResponse => app(ReorganizeController::class)->moveAsset(
+            request: Request::create(uri: '/', method: 'POST', parameters: ['target_directory_id' => (int) $arguments['folder_id']]),
+            id: (int) $arguments['asset_id'],
+        ));
+        MothershipLog::decision(event: 'move', loc: 'LibraryOperations::move', ctx: ['outcome' => 'moved']);
+
+        return ['asset_id' => (int) $arguments['asset_id'], 'folder_id' => (int) $arguments['folder_id'], 'message' => $data['message'] ?? null];
+    }
+
+    /** Sends one asset to Trash through the REST delete: restorable with library_restore for 30 days. */
+    private function trash(Admin $actor, array $arguments): array
+    {
+        abort_unless($this->can(actor: $actor, permission: 'dam.asset.destroy'), 403);
+        $data = $this->relay(fn (): JsonResponse => app(RestAssetController::class)->destroy(
+            request: Request::create(uri: '/', method: 'DELETE', parameters: ['force' => (bool) ($arguments['force'] ?? false)]),
+            id: (int) $arguments['asset_id'],
+        ));
+        MothershipLog::decision(event: 'trash', loc: 'LibraryOperations::trash', ctx: ['outcome' => 'trashed']);
+
+        return ['asset_id' => (int) $arguments['asset_id'], 'trashed' => true, 'restorable_days' => 30, 'message' => $data['message'] ?? null];
+    }
+
+    /** Brings one asset back from Trash through the REST restore, to its old folder or the Library root. */
+    private function restore(Admin $actor, array $arguments): array
+    {
+        $data = $this->relay(fn (): JsonResponse => app(ReorganizeController::class)->restore(id: (int) $arguments['asset_id']));
+        MothershipLog::decision(event: 'restore', loc: 'LibraryOperations::restore', ctx: ['outcome' => 'restored']);
+
+        return ['asset_id' => (int) ($data['id'] ?? $arguments['asset_id']), 'restored' => true, 'location' => $data['location'] ?? null, 'message' => $data['message'] ?? null];
+    }
+
+    /**
+     * Runs a REST action as the signed-in account and hands back its JSON body; a refusal becomes the same HTTP error
+     * the tool layer words for every tool, carrying the action's own message where it gave one.
+     *
+     * @param  callable(): JsonResponse  $action
+     * @return array<string, mixed>
+     */
+    private function relay(callable $action): array
+    {
+        try {
+            $response = $action();
+        } catch (ValidationException $e) {
+            throw new LibraryFailure((string) collect($e->errors())->flatten()->first());
+        }
+        $data = (array) $response->getData(true);
+        if ($response->getStatusCode() >= 400) {
+            abort($response->getStatusCode(), (string) ($data['message'] ?? ''));
+        }
+
+        return $data;
     }
 
     /**

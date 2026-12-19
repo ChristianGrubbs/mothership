@@ -53293,6 +53293,520 @@
         "x-surface": "integration"
       }
     },
+    "/api/v1/rest/library/tools/move": {
+      "post": {
+        "description": "Move one asset into another folder (folder_id from library_list_folders), keeping its id, files, tags, comments and links. When the folder already holds that file name, the Library's rename rule applies. Runs the library_move tool of the `mothership` MCP server (docs/api/mothership-mcp.md) with the same rules and wording, as the key's own admin; the local launcher (tools/mcp-launcher) is its client. A refusal answers {\"error\": text} with the text the stdio server gives.",
+        "operationId": "admin.api.dam.library_tools.move",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "asset_id": 41,
+                "folder_id": 12
+              },
+              "schema": {
+                "properties": {
+                  "asset_id": {
+                    "type": "integer"
+                  },
+                  "folder_id": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "asset_id",
+                  "folder_id"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "description": "Move one asset into another folder (folder_id from library_list_folders), keeping its id, files, tags, comments and links. When the folder already holds that file name, the Library's rename rule applies. Runs the library_move tool of the `mothership` MCP server (docs/api/mothership-mcp.md) with the same rules and wording, as the key's own admin; the local launcher (tools/mcp-launcher) is its client. A refusal answers {\"error\": text} with the text the stdio server gives.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "result": {
+                    "asset_id": 41,
+                    "folder_id": 12,
+                    "message": "Moved."
+                  }
+                },
+                "schema": {
+                  "properties": {
+                    "result": {
+                      "properties": {
+                        "asset_id": {
+                          "type": "integer"
+                        },
+                        "folder_id": {
+                          "type": "integer"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The tool result as {result: ...}."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "message": "Request could not be completed"
+                },
+                "schema": {
+                  "properties": {
+                    "analysis": {
+                      "type": "object"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "errors": {
+                      "type": "object"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "success": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer authentication (integration routes)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "This action is unauthorized"
+                },
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The key lacks this tool's scope, or the account may not do this."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Not found."
+                },
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The asset, folder, file or conversion does not exist or is not open to the account."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "The producer field is required."
+                },
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "An unknown argument, a failed rule (all messages joined), or a refusal written for the agent."
+          }
+        },
+        "security": [
+          {
+            "integrationBearer": []
+          }
+        ],
+        "summary": "Library tool: move",
+        "x-evidence": [
+          "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php",
+          "packages/Mothership/DAM/src/Mcp/LibraryTool.php",
+          "packages/Mothership/DAM/src/Mcp/LibraryOperations.php"
+        ],
+        "x-feature-flags": [],
+        "x-permissions": [
+          "api.dam.assets.move"
+        ],
+        "x-surface": "integration"
+      }
+    },
+    "/api/v1/rest/library/tools/remove_stack_file": {
+      "post": {
+        "description": "Delete one file from an asset's stack. This is permanent: the file does not go to Trash. file_id comes from library_list_stack. The cover cannot be removed: make another file the cover with library_set_cover first. A file other records depend on (an earlier version, the source of a generated output, a slot with older revisions) is refused. To remove a whole asset, use library_trash instead. Runs the library_remove_stack_file tool of the `mothership` MCP server (docs/api/mothership-mcp.md) with the same rules and wording, as the key's own admin; the local launcher (tools/mcp-launcher) is its client. A refusal answers {\"error\": text} with the text the stdio server gives.",
+        "operationId": "admin.api.dam.library_tools.remove_stack_file",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "asset_id": 41,
+                "file_id": 301
+              },
+              "schema": {
+                "properties": {
+                  "asset_id": {
+                    "type": "integer"
+                  },
+                  "file_id": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "asset_id",
+                  "file_id"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "description": "Delete one file from an asset's stack. This is permanent: the file does not go to Trash. file_id comes from library_list_stack. The cover cannot be removed: make another file the cover with library_set_cover first. A file other records depend on (an earlier version, the source of a generated output, a slot with older revisions) is refused. To remove a whole asset, use library_trash instead. Runs the library_remove_stack_file tool of the `mothership` MCP server (docs/api/mothership-mcp.md) with the same rules and wording, as the key's own admin; the local launcher (tools/mcp-launcher) is its client. A refusal answers {\"error\": text} with the text the stdio server gives.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "result": {
+                    "asset_id": 41,
+                    "files_left": 2,
+                    "label": "hero.png",
+                    "permanent": true,
+                    "removed_file_id": 301
+                  }
+                },
+                "schema": {
+                  "properties": {
+                    "result": {
+                      "properties": {
+                        "asset_id": {
+                          "type": "integer"
+                        },
+                        "files_left": {
+                          "type": "integer"
+                        },
+                        "label": {
+                          "type": "string"
+                        },
+                        "permanent": {
+                          "type": "boolean"
+                        },
+                        "removed_file_id": {
+                          "type": "integer"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The tool result as {result: ...}."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "message": "Request could not be completed"
+                },
+                "schema": {
+                  "properties": {
+                    "analysis": {
+                      "type": "object"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "errors": {
+                      "type": "object"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "success": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer authentication (integration routes)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "This action is unauthorized"
+                },
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The key lacks this tool's scope, or the account may not do this."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Not found."
+                },
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The asset, folder, file or conversion does not exist or is not open to the account."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "The producer field is required."
+                },
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "An unknown argument, a failed rule (all messages joined), or a refusal written for the agent."
+          }
+        },
+        "security": [
+          {
+            "integrationBearer": []
+          }
+        ],
+        "summary": "Library tool: remove_stack_file",
+        "x-evidence": [
+          "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php",
+          "packages/Mothership/DAM/src/Mcp/LibraryTool.php",
+          "packages/Mothership/DAM/src/Mcp/LibraryOperations.php"
+        ],
+        "x-feature-flags": [],
+        "x-permissions": [
+          "api.dam.assets.files.destroy"
+        ],
+        "x-surface": "integration"
+      }
+    },
+    "/api/v1/rest/library/tools/restore": {
+      "post": {
+        "description": "Bring one asset back from Trash, to its old folder (or the Library root if that folder is gone). When its name was taken meanwhile it comes back as name(1).ext and the message says so. Runs the library_restore tool of the `mothership` MCP server (docs/api/mothership-mcp.md) with the same rules and wording, as the key's own admin; the local launcher (tools/mcp-launcher) is its client. A refusal answers {\"error\": text} with the text the stdio server gives.",
+        "operationId": "admin.api.dam.library_tools.restore",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "asset_id": 41
+              },
+              "schema": {
+                "properties": {
+                  "asset_id": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "asset_id"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "description": "Bring one asset back from Trash, to its old folder (or the Library root if that folder is gone). When its name was taken meanwhile it comes back as name(1).ext and the message says so. Runs the library_restore tool of the `mothership` MCP server (docs/api/mothership-mcp.md) with the same rules and wording, as the key's own admin; the local launcher (tools/mcp-launcher) is its client. A refusal answers {\"error\": text} with the text the stdio server gives.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "result": {
+                    "asset_id": 41,
+                    "location": "Renders",
+                    "message": "Restored.",
+                    "restored": true
+                  }
+                },
+                "schema": {
+                  "properties": {
+                    "result": {
+                      "properties": {
+                        "asset_id": {
+                          "type": "integer"
+                        },
+                        "location": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "restored": {
+                          "type": "boolean"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The tool result as {result: ...}."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "message": "Request could not be completed"
+                },
+                "schema": {
+                  "properties": {
+                    "analysis": {
+                      "type": "object"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "errors": {
+                      "type": "object"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "success": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer authentication (integration routes)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "This action is unauthorized"
+                },
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The key lacks this tool's scope, or the account may not do this."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Not found."
+                },
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The asset, folder, file or conversion does not exist or is not open to the account."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "The producer field is required."
+                },
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "An unknown argument, a failed rule (all messages joined), or a refusal written for the agent."
+          }
+        },
+        "security": [
+          {
+            "integrationBearer": []
+          }
+        ],
+        "summary": "Library tool: restore",
+        "x-evidence": [
+          "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php",
+          "packages/Mothership/DAM/src/Mcp/LibraryTool.php",
+          "packages/Mothership/DAM/src/Mcp/LibraryOperations.php"
+        ],
+        "x-feature-flags": [],
+        "x-permissions": [
+          "api.dam.trash.restore"
+        ],
+        "x-surface": "integration"
+      }
+    },
     "/api/v1/rest/library/tools/save": {
       "post": {
         "description": "Save a file as a new asset (folder_id) or a stack member (stack_asset_id), with producer, provenance, notes and request_id replay. The file is the multipart field file and stands in for local_path, which is checked as an argument and never opened; without name the local file's own name is used, sent as the JSON field upload because PHP keeps only the part of an upload's file name after its last backslash. Runs the library_save tool of the `mothership` MCP server (docs/api/mothership-mcp.md) with the same rules and wording, as the key's own admin; the local launcher (tools/mcp-launcher) is its client. A refusal answers {\"error\": text} with the text the stdio server gives.",
@@ -53757,6 +54271,358 @@
         "x-feature-flags": [],
         "x-permissions": [
           "api.dam.assets"
+        ],
+        "x-surface": "integration"
+      }
+    },
+    "/api/v1/rest/library/tools/set_cover": {
+      "post": {
+        "description": "Make one file of an asset's stack its cover (the file the Library shows and downloads for the asset). file_id comes from library_list_stack. The previous cover stays in the stack and every file keeps its file_id. To use a new image as the cover, first add it to the stack with library_save and stack_asset_id, then pass the file_id that save returns. A file that is already the cover answers changed: false. Runs the library_set_cover tool of the `mothership` MCP server (docs/api/mothership-mcp.md) with the same rules and wording, as the key's own admin; the local launcher (tools/mcp-launcher) is its client. A refusal answers {\"error\": text} with the text the stdio server gives.",
+        "operationId": "admin.api.dam.library_tools.set_cover",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "asset_id": 41,
+                "file_id": 318
+              },
+              "schema": {
+                "properties": {
+                  "asset_id": {
+                    "type": "integer"
+                  },
+                  "file_id": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "asset_id",
+                  "file_id"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "description": "Make one file of an asset's stack its cover (the file the Library shows and downloads for the asset). file_id comes from library_list_stack. The previous cover stays in the stack and every file keeps its file_id. To use a new image as the cover, first add it to the stack with library_save and stack_asset_id, then pass the file_id that save returns. A file that is already the cover answers changed: false. Runs the library_set_cover tool of the `mothership` MCP server (docs/api/mothership-mcp.md) with the same rules and wording, as the key's own admin; the local launcher (tools/mcp-launcher) is its client. A refusal answers {\"error\": text} with the text the stdio server gives.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "result": {
+                    "asset_id": 41,
+                    "changed": true,
+                    "cover_file_id": 318,
+                    "file_name": "hero-v2.png",
+                    "next": "The asset now shows this file.",
+                    "previous_cover_file_id": 301
+                  }
+                },
+                "schema": {
+                  "properties": {
+                    "result": {
+                      "properties": {
+                        "asset_id": {
+                          "type": "integer"
+                        },
+                        "changed": {
+                          "type": "boolean"
+                        },
+                        "cover_file_id": {
+                          "type": "integer"
+                        },
+                        "file_name": {
+                          "type": "string"
+                        },
+                        "next": {
+                          "type": "string"
+                        },
+                        "previous_cover_file_id": {
+                          "type": "integer"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The tool result as {result: ...}."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "message": "Request could not be completed"
+                },
+                "schema": {
+                  "properties": {
+                    "analysis": {
+                      "type": "object"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "errors": {
+                      "type": "object"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "success": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer authentication (integration routes)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "This action is unauthorized"
+                },
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The key lacks this tool's scope, or the account may not do this."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Not found."
+                },
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The asset, folder, file or conversion does not exist or is not open to the account."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "The producer field is required."
+                },
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "An unknown argument, a failed rule (all messages joined), or a refusal written for the agent."
+          }
+        },
+        "security": [
+          {
+            "integrationBearer": []
+          }
+        ],
+        "summary": "Library tool: set_cover",
+        "x-evidence": [
+          "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php",
+          "packages/Mothership/DAM/src/Mcp/LibraryTool.php",
+          "packages/Mothership/DAM/src/Mcp/LibraryOperations.php"
+        ],
+        "x-feature-flags": [],
+        "x-permissions": [
+          "api.dam.assets.files.promote"
+        ],
+        "x-surface": "integration"
+      }
+    },
+    "/api/v1/rest/library/tools/trash": {
+      "post": {
+        "description": "Send one asset to Trash. It can be brought back with library_restore for 30 days, then it is deleted for good. An asset other assets depend on is refused unless force is true. Runs the library_trash tool of the `mothership` MCP server (docs/api/mothership-mcp.md) with the same rules and wording, as the key's own admin; the local launcher (tools/mcp-launcher) is its client. A refusal answers {\"error\": text} with the text the stdio server gives.",
+        "operationId": "admin.api.dam.library_tools.trash",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "asset_id": 41
+              },
+              "schema": {
+                "properties": {
+                  "asset_id": {
+                    "type": "integer"
+                  },
+                  "force": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "asset_id"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "description": "Send one asset to Trash. It can be brought back with library_restore for 30 days, then it is deleted for good. An asset other assets depend on is refused unless force is true. Runs the library_trash tool of the `mothership` MCP server (docs/api/mothership-mcp.md) with the same rules and wording, as the key's own admin; the local launcher (tools/mcp-launcher) is its client. A refusal answers {\"error\": text} with the text the stdio server gives.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "result": {
+                    "asset_id": 41,
+                    "message": "Moved to Trash.",
+                    "restorable_days": 30,
+                    "trashed": true
+                  }
+                },
+                "schema": {
+                  "properties": {
+                    "result": {
+                      "properties": {
+                        "asset_id": {
+                          "type": "integer"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "restorable_days": {
+                          "type": "integer"
+                        },
+                        "trashed": {
+                          "type": "boolean"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The tool result as {result: ...}."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "message": "Request could not be completed"
+                },
+                "schema": {
+                  "properties": {
+                    "analysis": {
+                      "type": "object"
+                    },
+                    "error": {
+                      "type": "string"
+                    },
+                    "errors": {
+                      "type": "object"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "success": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer authentication (integration routes)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "This action is unauthorized"
+                },
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The key lacks this tool's scope, or the account may not do this."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "Not found."
+                },
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The asset, folder, file or conversion does not exist or is not open to the account."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "The producer field is required."
+                },
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "An unknown argument, a failed rule (all messages joined), or a refusal written for the agent."
+          }
+        },
+        "security": [
+          {
+            "integrationBearer": []
+          }
+        ],
+        "summary": "Library tool: trash",
+        "x-evidence": [
+          "packages/Mothership/DAM/src/Http/Controllers/API/Library/LibraryToolController.php",
+          "packages/Mothership/DAM/src/Mcp/LibraryTool.php",
+          "packages/Mothership/DAM/src/Mcp/LibraryOperations.php"
+        ],
+        "x-feature-flags": [],
+        "x-permissions": [
+          "api.dam.assets.delete"
         ],
         "x-surface": "integration"
       }

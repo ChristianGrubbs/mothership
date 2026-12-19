@@ -26,7 +26,8 @@ FAKE_PHP = os.path.join(HERE, "fake_php.py")
 LIBRARY_TOOLS = [
     "library_search", "library_list_folders", "library_create_folder", "library_get_asset",
     "library_list_stack", "library_fetch", "library_save", "library_update", "library_vectorize",
-    "library_vectorization",
+    "library_vectorization", "library_set_cover", "library_remove_stack_file", "library_move", "library_trash",
+    "library_restore",
 ]
 REQUEST_ID = "00000000-0000-4000-8000-000000000001"
 OTHER_REQUEST_ID = "00000000-0000-4000-8000-000000000002"
