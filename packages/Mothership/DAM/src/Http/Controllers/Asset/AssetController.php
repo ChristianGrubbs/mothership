@@ -2073,9 +2073,19 @@ class AssetController extends Controller
         // A tree-structure change (Decision 4, ADR 0009 slice 3): the target's path prefix and the
         // unique name picked for it must not shift under a concurrent folder rename/move. No physical
         // file to move — only the path/file_name columns and the directory pivot change.
+        $moved = true;
         try {
-            Directory::withTreeLock(function () use ($asset, $directory, $newParentId) {
+            Directory::withTreeLock(function () use ($asset, $directory, $newParentId, &$moved) {
                 $directoryPath = sprintf('%s/%s', Directory::ASSETS_DIRECTORY, $directory->generatePath());
+                // Already filed there alone, at that path (a repeated move, or a retry of one that already
+                // committed): read under the tree lock, so moving again never counts the asset's own name as taken.
+                $asset->refresh();
+                $folders = $asset->directories()->pluck('dam_directories.id')->map(fn ($id): int => (int) $id)->all();
+                if ($folders === [$newParentId] && $asset->path === $directoryPath.'/'.$asset->file_name) {
+                    $moved = false;
+
+                    return;
+                }
                 $uniqueFileName = $this->generateUniqueFileName($directoryPath, $asset->file_name);
                 $newAssetFullPath = $directoryPath.'/'.$uniqueFileName;
 
@@ -2104,10 +2114,13 @@ class AssetController extends Controller
             ], 500);
         }
 
-        AiIndexDispatcher::lexical([(int) $asset->id]);
+        if ($moved) {
+            AiIndexDispatcher::lexical([(int) $asset->id]);
+        }
 
         return new JsonResponse([
             'data'    => $asset,
+            'moved'   => $moved,
             'message' => trans('dam::app.admin.dam.index.directory.asset-moved-success'),
         ]);
     }

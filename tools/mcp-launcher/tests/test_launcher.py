@@ -287,6 +287,24 @@ class CallTest(LauncherCase):
         self.assert_refused(result, "did not confirm library_trash")
         self.assertEqual(1, len(self.site.tool_calls("trash")))
 
+        # A server error, an answer that is not JSON, an empty 200 or a cut one: each sent once, each unconfirmed.
+        for answer in (
+            (500, {"message": "Server Error"}),
+            (200, b"<html>ok</html>"),
+            (200, {"success": True}),
+        ):
+            before = len(self.site.tool_calls("remove_stack_file"))
+            self.site.script("remove_stack_file", answer)
+            result = self.session().call("library_remove_stack_file", {"asset_id": 7, "file_id": 9})
+            self.assert_refused(result, "did not confirm library_remove_stack_file")
+            self.assertEqual(before + 1, len(self.site.tool_calls("remove_stack_file")))
+        self.site.cut_answers["trash"] = 1
+        before = len(self.site.tool_calls("trash"))
+        result = self.session().call("library_trash", {"asset_id": 7})
+        self.assert_refused(result, "did not confirm library_trash")
+        self.assertEqual(before + 1, len(self.site.tool_calls("trash")))
+
+        before = len(self.site.tool_calls("remove_stack_file"))
         self.site.script(
             "remove_stack_file",
             (429, {"message": "Too Many Attempts."}, {"Retry-After": "0"}),
@@ -294,7 +312,7 @@ class CallTest(LauncherCase):
         )
         result = self.session().call("library_remove_stack_file", {"asset_id": 7, "file_id": 9})
         self.assertNotIn("isError", result)
-        self.assertEqual(2, len(self.site.tool_calls("remove_stack_file")))
+        self.assertEqual(before + 2, len(self.site.tool_calls("remove_stack_file")))
 
     def test_a_busy_refusal_from_the_app_is_passed_on_not_retried(self):
         message = "The Mothership is busy finishing an earlier save. Try again shortly with the same request_id."

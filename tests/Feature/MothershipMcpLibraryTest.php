@@ -18,10 +18,12 @@ use Mothership\DAM\Models\Asset;
 use Mothership\DAM\Models\AssetFile;
 use Mothership\DAM\Models\AssetRelationship;
 use Mothership\DAM\Models\Directory;
+use Mothership\DAM\Services\AttachmentLedger;
 use Mothership\DAM\Services\DirectoryPermissionService;
 use Mothership\DAM\Vectorization\Vectorizer;
 use Mothership\User\Models\Admin;
 use Mothership\User\Models\Role;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /*
  * The `mothership` stdio library server (docs/api/mothership-mcp.md), called through laravel/mcp's own test
@@ -298,6 +300,10 @@ it('sets a stack file as the cover and removes the old cover, keeping every file
 
     [, $error] = ($this->call)('remove_stack_file', ['asset_id' => $cover['asset_id'], 'file_id' => $old]);
     expect($error)->toBe('Not found.');
+    // The ledger checks the chosen file under its lock, even for the slot that is already the cover.
+    $slot = (int) AssetFile::query()->findOrFail($next['file_id'])->attachment_id;
+    expect(fn () => app(AttachmentLedger::class)->promote(asset: Asset::query()->findOrFail($cover['asset_id']), attachmentId: $slot, expectedFileId: $old))
+        ->toThrow(HttpException::class);
     $other = ($this->ok)('save', ['local_path' => ($this->png)('other.png'), 'folder_id' => (int) $this->folder->id, 'producer' => ['tool' => 'blender'], 'request_id' => (string) Str::uuid()]);
     [, $error] = ($this->call)('set_cover', ['asset_id' => $other['asset_id'], 'file_id' => $next['file_id']]);
     expect($error)->toBe('Not found.');
@@ -344,6 +350,12 @@ it('moves an asset, sends it to Trash and restores it', function () {
     // A repeat (or a retry after a lost answer) changes nothing, not even the name.
     expect(($this->ok)('move', ['asset_id' => $saved['asset_id'], 'folder_id' => $dest['folder_id']])['moved'])->toBeFalse();
     expect(($this->ok)('get_asset', ['asset_id' => $saved['asset_id']])['file_name'])->toBe($moved['file_name']);
+
+    // Filed in two folders, a move to one of them still moves: the asset ends up filed only there.
+    $twin = ($this->ok)('save', ['local_path' => ($this->png)('t.png'), 'folder_id' => (int) $this->folder->id, 'producer' => ['tool' => 'blender'], 'request_id' => (string) Str::uuid()]);
+    Asset::query()->findOrFail($twin['asset_id'])->directories()->attach($dest['folder_id']);
+    expect(($this->ok)('move', ['asset_id' => $twin['asset_id'], 'folder_id' => $dest['folder_id']])['moved'])->toBeTrue();
+    expect(array_column(($this->ok)('get_asset', ['asset_id' => $twin['asset_id']])['folders'], 'folder_id'))->toBe([$dest['folder_id']]);
 
     expect(($this->ok)('trash', ['asset_id' => $saved['asset_id']])['trashed'])->toBeTrue();
     [, $error] = ($this->call)('get_asset', ['asset_id' => $saved['asset_id']]);
