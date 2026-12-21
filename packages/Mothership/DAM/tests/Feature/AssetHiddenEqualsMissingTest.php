@@ -19,10 +19,10 @@ use Mothership\User\Models\Role;
  * the same for every id and stays; only the per-asset branch is compared here.
  */
 
-function hiddenEqualsMissingImage(string $name): Asset
+function hiddenEqualsMissingImage(string $name, int $width = 8): Asset
 {
     $path = 'assets/Root/'.$name.'-'.uniqid().'.png';
-    $image = UploadedFile::fake()->image('x.png', 8, 8);
+    $image = UploadedFile::fake()->image('x.png', $width, 8);
     Storage::disk(Directory::getAssetDisk())->put($path, file_get_contents($image->getRealPath()));
 
     return Asset::factory()->create(['file_name' => basename($path), 'path' => $path, 'extension' => 'png', 'file_type' => 'image', 'mime_type' => 'image/png']);
@@ -109,6 +109,31 @@ beforeEach(function () {
     $this->directory->assets()->attach([$this->hidden->id, $this->visible->id]);
     // A real attachment on the hidden asset, so the attachment read is refused for the asset, not the file id.
     $this->hiddenFile = attachPreviewFile($this->hidden, 'assets/Root/hidden-captions.vtt', 'text/vtt', AssetFile::ROLE_SIDECAR)->id;
+});
+
+it('checks every owner of a shared blob even when a readable asset uses the same bytes', function () {
+    $this->visible = hiddenEqualsMissingImage(name: 'distinct', width: 23);
+    $this->directory->assets()->attach($this->visible->id);
+    $member = Admin::factory()->create(['role_id' => hiddenEqualsMissingRole()->id]);
+    useAccessModel(AccessModel::LISTS);
+    DB::table('dam_directory_user_access')->insert(['directory_id' => $this->directory->id, 'admin_id' => $member->id]);
+    DB::table('dam_asset_user_access')->insert(['asset_id' => $this->visible->id, 'admin_id' => $member->id]);
+    app(DirectoryPermissionService::class)->flush();
+    $this->actingAs($member, 'admin');
+
+    $original = $this->visible->files()->where('role', AssetFile::ROLE_ORIGINAL)->firstOrFail();
+    $locator = $original->fileObject->path;
+    $url = route('admin.dam.file.thumbnail', ['path' => $locator]);
+    $this->get($url)->assertOk();
+    AssetFile::factory()->create([
+        'dam_asset_id'   => $this->hidden->id,
+        'file_object_id' => $original->file_object_id,
+        'role'           => AssetFile::ROLE_ALTERNATE,
+    ]);
+
+    $this->get($url)->assertNotFound();
+    $this->get(route('admin.dam.file.thumbnail', ['path' => $this->visible->path]))->assertOk();
+    $this->getJson(route('admin.dam.assets.show', $this->hidden->id).'?modal=1')->assertNotFound();
 });
 
 it('answers a folder-visible but file-private asset like a missing one on every per-asset endpoint', function () {

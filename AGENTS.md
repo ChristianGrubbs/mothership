@@ -5,6 +5,12 @@ the maintainer's Mac. This file says where things are and what is true; the link
 
 ## Where things live
 
+For library lookup, start with known IDs (`mothership show ASSET_ID`, `mothership stack ASSET_ID`) or a known folder
+(`mothership ls --folder FOLDER_ID --limit 250 --page 1`). For a name within that folder, add
+`--param filter_file_name=NAME`. This searches asset filenames, so inspect a known stack for member filenames.
+Page until exhausted and retain broader duplicate discovery before new saves. MCP callers can use `library_list_stack`
+with `limit: 250` (default 50) and follow `next_after_id`. See `docs/api/mothership-mcp.md` for lookup and timing details.
+
 - `CONTEXT.md` — glossary (Asset, FileObject, ContentStore, stack, share token, HEIC preview, ...) and the
   Mothership-versus-upstream package map. Use its words in code, commits and PRs.
 - `docs/README.md` — index of `docs/`. `docs/CODING_STANDARDS.md` — the enforceable code rules.

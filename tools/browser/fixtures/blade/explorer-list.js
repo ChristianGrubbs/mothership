@@ -36,6 +36,12 @@ app.component('v-dam-explorer-list', {
         this.$emitter.off('dam:asset-drag-state', this.onAssetDragState);
     },
 
+    computed: {
+        selectionIndex() {
+            return new Set(this.selection.ids.map(item => JSON.stringify([item.type, item.id])));
+        },
+    },
+
     methods: {
         // Rows fill the list, so a row's type, size and date cells begin a box too; its name still moves the row.
         marqueeStartsAt(target) {
@@ -60,7 +66,7 @@ app.component('v-dam-explorer-list', {
                 || ((asset.has_custom_thumbnail || asset.has_thumbnail) ? asset.path : null);
         },
         isSelectedById(id, type) {
-            return this.selection.ids.some(i => i.id === id && i.type === type);
+            return this.selectionIndex.has(JSON.stringify([type, id]));
         },
         /**
          * Visible row order: folders first, then files — the order shift-click ranges follow.

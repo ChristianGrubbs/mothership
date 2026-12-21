@@ -322,8 +322,10 @@ class AssetController extends Controller
         ], options: JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
     }
 
-    protected function buildAssetInfo(Asset $asset, ?Directory $directory = null): array
+    /** @return array{?AssetFile, array} */
+    private function originalInfo(Asset $asset): array
     {
+        /** @var AssetFile|null $original */
         $original = $asset->files()
             ->where('role', AssetFile::ROLE_ORIGINAL)
             ->where('is_current', true)
@@ -331,12 +333,37 @@ class AssetController extends Controller
             ->orderBy('sort')
             ->orderBy('id')
             ->first();
-        $fileObject = $original?->fileObject;
+
+        // Keep the first-view dimensions backfill for subsequent panorama detection.
+        $object = $original?->fileObject;
         $technical = app(StoredImageDimensions::class)->ensure(
-            object: $fileObject, fileType: (string) $asset->file_type, extension: (string) $asset->extension,
-            // Legacy originals may still record a pre-migration path; the asset's own locator is current.
-            fallback: ['disk' => Directory::getAssetDisk(), 'path' => (string) $asset->path],
+            object: $object instanceof FileObject ? $object : null,
+            fileType: (string) $asset->file_type,
+            extension: (string) $asset->extension,
         );
+
+        return [$original, $technical];
+    }
+
+    private function fileReference(Asset $asset, ?AssetFile $original): ?array
+    {
+        if (! $original?->fileObject) {
+            return null;
+        }
+
+        return [
+            'asset_id'  => (int) $asset->id,
+            'file_id'   => (int) $original->id,
+            'file_name' => $asset->file_name,
+            'sha256'    => $original->fileObject->sha256,
+            'file_type' => $asset->file_type,
+        ];
+    }
+
+    protected function buildAssetInfo(Asset $asset, ?Directory $directory = null): array
+    {
+        [$original, $technical] = $this->originalInfo(asset: $asset);
+        $fileObject = $original?->fileObject;
         $metaData = is_array($asset->meta_data) ? $asset->meta_data : [];
         $legacy = is_array($metaData['legacy'] ?? null) ? $metaData['legacy'] : [];
 
@@ -436,13 +463,7 @@ class AssetController extends Controller
             'tags'                        => $asset->tags()->orderBy('name')->get(['dam_tags.id', 'dam_tags.name'])->values()->all(),
             'properties'                  => $properties->values()->all(),
             'technical'                   => $technical,
-            'fileReference'               => $fileObject ? [
-                'asset_id'  => (int) $asset->id,
-                'file_id'   => (int) $original->id,
-                'file_name' => $asset->file_name,
-                'sha256'    => $fileObject->sha256,
-                'file_type' => $asset->file_type,
-            ] : null,
+            'fileReference'               => $this->fileReference(asset: $asset, original: $original),
             'original'                    => $fileObject ? [
                 'sha256'    => $fileObject->sha256,
                 'size'      => $fileObject->size,
@@ -1362,20 +1383,21 @@ class AssetController extends Controller
             ? $showDirectory->ancestorsAndSelfAndDefaultOrder($showDirectory->id)
             : collect();
 
-        $neighbours = $this->assetNeighbours->forAsset($asset, $this->directoryParam($request));
-
-        $tags = $asset->tags()->get(['dam_tags.id', 'dam_tags.name']);
-        $technicalInfo = $this->buildAssetInfo($asset, $showDirectory instanceof Directory ? $showDirectory : null);
+        // The grid uses its own result position. Keep fallback links and leave the
+        // full Details metadata to the independently authorized Info panel.
+        $modal = $request->boolean('modal');
+        $neighbours = $this->assetNeighbours->forAsset(
+            asset: $asset, directoryParam: $this->directoryParam($request), includeCounts: ! $modal,
+        );
         // Counted once; the delete confirm and the strip both read it.
         $stackFileCount = $asset->stackFileCount();
 
-        return response()->json([
+        $preview = [
             'success'               => true,
             // `adobe` is presentation only (never saved): which Adobe application the file belongs to.
             'asset'                 => tap($asset->append('display_name'), fn (Asset $shown) => $shown->setAttribute('adobe', AdobeFormats::present(extension: $shown->extension, mime: $shown->mime_type))),
             // The delete confirm names a stack's file count for the asset now on screen (G1-11).
             'stackFileCount'        => $stackFileCount,
-            'fileReference'         => $technicalInfo['fileReference'],
             'assetPath'             => $asset->getPathWithOutFileSystemRoot() ?? '',
             'directoryBreadcrumb'   => $showAncestors->map(fn ($d) => ['id' => $d->id, 'name' => $d->name])->values()->toArray(),
             'mediaUrl'              => $mediaUrl,
@@ -1394,22 +1416,36 @@ class AssetController extends Controller
             'width'                 => $width,
             'height'                => $height,
             'createdAtFormatted'    => $asset->created_at?->format('d M Y, H:i T'),
-            'detailFields'          => app(DetailLayoutService::class)->fields(asset: $asset, info: $technicalInfo),
-            'generationPrompt'      => $this->generationPrompt($asset),
             'updatedAtFormatted'    => $asset->updated_at?->format('d M Y, H:i T'),
             'downloadUrl'           => route('admin.dam.assets.download', $id),
             'downloadCompressedUrl' => route('admin.dam.assets.download_compressed', $id),
             // P6 D26: offered only while a published proxy is what plays (playbackSource() picks it first).
             'webMp4Url'             => ($playbackSource['is_proxy'] ?? false) ? route('admin.dam.assets.download', ['id' => $id, 'variant' => VideoProxyStatus::WEB_MP4_VARIANT]) : null,
-            'videoProxy'            => $asset->file_type === 'video' ? $this->videoProxyPayload($asset) : null,
             'previousAssetId'       => $neighbours['previousId'],
             'nextAssetId'           => $neighbours['nextId'],
-            'assetPosition'         => $neighbours['position'],
-            'assetTotal'            => $neighbours['total'],
             'editUrl'               => route('admin.dam.assets.edit', $id),
             // How many files the entry holds as a stack, counted like the Library card's badge: the strip and its no-access note need it.
             'attachmentCount'       => $stackFileCount,
-            'tags'                  => $tags,
+        ];
+
+        if ($modal) {
+            [$original] = $this->originalInfo(asset: $asset);
+
+            return response()->json($preview + [
+                'fileReference' => $this->fileReference(asset: $asset, original: $original),
+            ]);
+        }
+
+        $technicalInfo = $this->buildAssetInfo($asset, $showDirectory instanceof Directory ? $showDirectory : null);
+
+        return response()->json($preview + [
+            'fileReference'    => $technicalInfo['fileReference'],
+            'detailFields'     => app(DetailLayoutService::class)->fields(asset: $asset, info: $technicalInfo),
+            'generationPrompt' => $this->generationPrompt($asset),
+            'videoProxy'       => $asset->file_type === 'video' ? $this->videoProxyPayload($asset) : null,
+            'assetPosition'    => $neighbours['position'],
+            'assetTotal'       => $neighbours['total'],
+            'tags'             => $asset->tags()->get(['dam_tags.id', 'dam_tags.name']),
             // Why the details of this file are read-only for the signed-in person; null when they may edit them.
             'detailsNote'           => app(RoleBuilder::class)->refusal(model: $asset, reason: 'own-only-details'),
             'panoramaPreview'       => $this->panoramaPreviewPayload($asset, $playbackSource, playbackResolved: true),

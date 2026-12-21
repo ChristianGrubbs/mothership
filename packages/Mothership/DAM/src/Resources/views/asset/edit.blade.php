@@ -139,6 +139,9 @@
 
         // Tabs change only the active section; retain member identity and the Library handoff.
         $tabKeys = array_column($items, 'code');
+        // Match the layout's first recognized key. Discarded slot markup can still
+        // push scripts. The watermark chooser also needs the shared picker on Preview.
+        $renderedTab = collect(array_keys(request()->query()))->first(fn ($key) => in_array($key, $tabKeys, true)) ?? $items[0]['code'];
         $context = array_diff_key(request()->query(), array_flip($tabKeys));
         foreach ($items as &$item) {
             $tab = $item['code'] === 'preview' ? [] : [$item['code'] => ''];
@@ -245,13 +248,13 @@
     </x-slot:linked_resources>
 
     <x-slot:relationships>
-        @if (bouncer()->hasPermission('dam.asset.relationships.index'))
+        @if (($renderedTab === 'relationships' || bouncer()->hasPermission('dam.asset.process')) && bouncer()->hasPermission('dam.asset.relationships.index'))
             @include('dam::asset.relationships.index', ['assetId' => $asset->id])
         @endif
     </x-slot:relationships>
 
     <x-slot:files>
-        @if (bouncer()->hasPermission('dam.asset.files.index'))
+        @if ($renderedTab === 'files' && bouncer()->hasPermission('dam.asset.files.index'))
             @include('dam::asset.files.index', ['assetId' => $asset->id])
             @include('dam::asset.merges.index', ['assetId' => $asset->id])
         @else

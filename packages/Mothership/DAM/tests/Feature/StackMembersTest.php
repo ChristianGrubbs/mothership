@@ -83,7 +83,9 @@ it('leaves out a current eligible slot whose file object is gone', function () {
     expect($slots($members->forAsset(asset: $this->asset)))->toBe([$main, $kept])
         ->and($slots(app(SharedFiles::class)->forAsset($this->asset)))->toBe([$main, $kept])
         ->and($members->find(asset: $this->asset, attachmentId: $orphan))->toBeNull()
-        ->and(app(SharedFiles::class)->find($this->asset, $orphan))->toBeNull();
+        ->and(app(SharedFiles::class)->find($this->asset, $orphan))->toBeNull()
+        ->and($members->countForAsset(asset: $this->asset))->toBe(2)
+        ->and($members->pageById(asset: $this->asset, afterId: 0, limit: 10))->toHaveCount(2);
 });
 
 it('finds one member by slot id and answers null for a generated, superseded or foreign slot', function () {
@@ -111,7 +113,23 @@ it('does not hand out a merge source\'s own moved slots; SharedFiles answers it 
 
     expect(app(StackMembers::class)->forAsset(asset: $source))->toBeEmpty()
         ->and(app(StackMembers::class)->mainAttachmentId(asset: $source))->toBeNull()
-        ->and(app(SharedFiles::class)->forAsset($source))->toHaveCount(2);
+        ->and(app(SharedFiles::class)->forAsset($source))->toHaveCount(2)
+        ->and(app(StackMembers::class)->countForAsset(asset: $source))->toBe(0)
+        ->and(app(StackMembers::class)->pageById(asset: $source, afterId: 0, limit: 10))->toBeEmpty();
+});
+
+it('pages eligible members by exact file cursor while retaining cover-first consumers', function () {
+    stackMembersAttach($this, $this->asset, 'a.xmp', AssetFile::ROLE_SIDECAR);
+    stackMembersAttach($this, $this->asset, 'b.xmp', AssetFile::ROLE_SIDECAR);
+    stackMembersAttach($this, $this->asset, 'proxy.png', AssetFile::ROLE_PROXY);
+    $members = app(StackMembers::class);
+    $expected = $members->forAsset(asset: $this->asset)->sortBy('id')->pluck('id')->all();
+    $first = $members->pageById(asset: $this->asset, afterId: 0, limit: 2);
+    $last = $members->pageById(asset: $this->asset, afterId: (int) $first->last()->id, limit: 2);
+
+    expect($members->countForAsset(asset: $this->asset))->toBe(count($expected))
+        ->and($first->pluck('id')->merge($last->pluck('id'))->all())->toBe($expected)
+        ->and($members->pageById(asset: $this->asset, afterId: (int) $last->last()->id, limit: 2))->toBeEmpty();
 });
 
 it('finds one current member by file id and answers null for a superseded, generated, merged, foreign or invalid file', function () {

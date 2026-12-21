@@ -196,6 +196,7 @@ class LibraryTool extends Tool
             ],
             'get_asset'  => $assetId,
             'list_stack' => [
+                'limit' => [['type' => 'integer', 'minimum' => 1, 'maximum' => 250, 'description' => 'Files per page (default 50, maximum 250).'], false, ['sometimes', 'integer', 'min:1', 'max:250']],
                 ...$assetId,
                 ...$extension,
                 'name' => [['type' => 'string', 'maxLength' => 200, 'description' => 'Only files whose label contains this text, either case.'], false, ['sometimes', 'string', 'max:200']],

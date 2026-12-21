@@ -51,9 +51,9 @@ class AssetNeighbours
     ) {}
 
     /**
-     * @return array{previousId: ?int, nextId: ?int, position: int, total: int}
+     * @return array{previousId: ?int, nextId: ?int, position: ?int, total: ?int}
      */
-    public function forAsset(Asset $asset, ?string $directoryParam = null): array
+    public function forAsset(Asset $asset, ?string $directoryParam = null, bool $includeCounts = true): array
     {
         $base = $this->resolveBaseQuery($asset, $directoryParam);
 
@@ -87,14 +87,11 @@ class AssetNeighbours
             ->orderBy('dam_assets.id')
             ->value('id');
 
-        $position = 1 + (clone $base)->where($beforeCurrent)->count('dam_assets.id');
-        $total = (clone $base)->count('dam_assets.id');
-
         return [
             'previousId' => $previousId !== null ? (int) $previousId : null,
             'nextId'     => $nextId !== null ? (int) $nextId : null,
-            'position'   => $position,
-            'total'      => $total,
+            'position'   => $includeCounts ? 1 + (clone $base)->where($beforeCurrent)->count('dam_assets.id') : null,
+            'total'      => $includeCounts ? (clone $base)->count('dam_assets.id') : null,
         ];
     }
 

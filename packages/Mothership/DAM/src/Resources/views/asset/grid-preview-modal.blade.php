@@ -459,7 +459,7 @@
                         ? this.showUrlTemplate.replace('__id__', id) + '?directory_id=' + encodeURIComponent(this.previewDirectoryId)
                         : this.showUrlTemplate.replace('__id__', id);
 
-                    this.$axios.get(showUrl)
+                    this.$axios.get(showUrl, {params: {modal: 1}})
                         .then(response => {
                             if (requestGeneration !== this._previewRequestGeneration) return;
 
@@ -578,7 +578,7 @@
 
                 openPreview() {
                     this.isOpen = true;
-                    this.loadInfoPanel();
+                    if ((this.previewData.extension || '').toLowerCase() !== 'pdf' && ! this.previewData.adobe?.pdf) this.loadInfoPanel();
                     this.$nextTick(() => {
                         if (!this.isOpen) return;
                         this.focusPreview();

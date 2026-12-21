@@ -319,7 +319,7 @@ class LibraryOperations
             'width'       => $width,
             'height'      => $height,
             'has_proxy'   => $asset->publishedWebProxy() !== null,
-            'stack_files' => $this->members->forAsset(asset: $asset)->count(),
+            'stack_files' => $this->members->countForAsset(asset: $asset),
             'merged'      => $asset->isMerged(),
             'folders'     => $folders,
             'tags'        => $asset->tags()->orderBy('dam_tags.name')->pluck('dam_tags.name')->values()->all(),
@@ -339,16 +339,20 @@ class LibraryOperations
         abort_unless($this->can(actor: $actor, permission: 'dam.asset.download'), 403);
         $asset = $this->access->for(context: AccessContext::forAdmin(admin: $actor, purpose: AccessContext::PURPOSE_DOWNLOAD), asset: (int) $arguments['asset_id'])->allowedOrFail();
         $after = (int) ($arguments['after_id'] ?? 0);
+        $limit = (int) ($arguments['limit'] ?? self::STACK_PAGE);
         // Filters narrow the listing before it is paged, so next_after_id stays right for the filtered list.
         $extension = isset($arguments['extension']) ? strtolower(ltrim((string) $arguments['extension'], '.')) : null;
         $name = isset($arguments['name']) ? mb_strtolower((string) $arguments['name']) : null;
-        $members = $this->members->forAsset(asset: $asset)
-            ->filter(fn (AssetFile $member): bool => (int) $member->id > $after
-                && ($extension === null || strtolower(StackFileName::extension(file: $member, asset: $asset)) === $extension)
-                && ($name === null || str_contains(mb_strtolower(StackFileName::fileName(file: $member, asset: $asset)), $name)))
-            ->sortBy(fn (AssetFile $member): int => (int) $member->id)
-            ->values();
-        $page = $members->take(self::STACK_PAGE);
+        // Preserve derived filename filter semantics; the common unfiltered path reads only limit + 1 rows.
+        $members = $extension === null && $name === null
+            ? $this->members->pageById(asset: $asset, afterId: $after, limit: $limit + 1)
+            : $this->members->forAsset(asset: $asset)
+                ->filter(fn (AssetFile $member): bool => (int) $member->id > $after
+                    && ($extension === null || strtolower(StackFileName::extension(file: $member, asset: $asset)) === $extension)
+                    && ($name === null || str_contains(mb_strtolower(StackFileName::fileName(file: $member, asset: $asset)), $name)))
+                ->sortBy(fn (AssetFile $member): int => (int) $member->id)
+                ->values();
+        $page = $members->take($limit);
         $producers = Rendition::query()->where('recipe', Rendition::RECIPE_CREATIVE_HUB)
             ->whereIn('output_asset_file_id', $page->pluck('id')->all())
             ->pluck('worker', 'output_asset_file_id');
@@ -371,8 +375,8 @@ class LibraryOperations
                     'producer'   => str_starts_with($worker, 'creative-hub:') ? substr($worker, 13) : null,
                 ];
             })->all(),
-            'limit'         => self::STACK_PAGE,
-            'next_after_id' => $members->count() > self::STACK_PAGE ? (int) $page->last()->id : null,
+            'limit'         => $limit,
+            'next_after_id' => $members->count() > $limit ? (int) $page->last()->id : null,
             'next'          => 'To work on one of these files, copy it out with library_fetch asset_id and file_id. producer is null for files that were not saved by a tool.',
         ];
     }

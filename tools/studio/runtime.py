@@ -662,6 +662,35 @@ map $host $mothership_log {
     default 1;
 }
 
+# Group Library requests without logging search strings, file names or signed URLs.
+# $request_uri retains the original path after the front-controller rewrite.
+map $request_uri $library_route {
+    default "";
+    ~^/admin/dam/explorer/data(?:\?|$)                   grid;
+    ~^/admin/dam/file/thumbnail(?:\?|$)                 thumbnail;
+    ~^/admin/dam/file/preview/?(?:\?|$)                 preview;
+    ~^/admin/dam/file/asset/[0-9]+/files/[0-9]+(?:\?|$) member;
+    ~^/admin/dam/assets/[0-9]+/files(?:\?|$)           files;
+    ~^/admin/dam/assets/show/[0-9]+(?:\?|$)            show;
+    ~^/admin/dam/assets/edit/[0-9]+(?:\?|$)            details;
+    ~^/admin/dam/assets/info/[0-9]+(?:\?|$)            info;
+    ~^/api/v1/rest/library/assets(?:\?|$)               listing;
+    ~^/api/v1/rest/library/tools/search(?:\?|$)         search;
+    ~^/api/v1/rest/library/tools/list_stack(?:\?|$)     list_stack;
+    ~^/api/v1/rest/library/tools/get_asset(?:\?|$)      get_asset;
+}
+map "$mothership_log:$library_route" $library_timing {
+    default 0;
+    ~^1:.+ 1;
+}
+map "$mothership_log:$library_route" $other_access {
+    default 0;
+    "1:" 1;
+}
+log_format library escape=json '{"ts":"$time_iso8601","run_id":"$request_id","level":"info",'
+    '"event":"library.request","loc":"nginx","ctx":{"route":"$library_route","status":$status,'
+    '"bytes":$body_bytes_sent,"seconds":$request_time,"upstream_seconds":"$upstream_response_time"}}';
+
 server {
     listen 80;
     listen [::]:80;
@@ -778,7 +807,8 @@ server {
     }
     location ~ \.php$ { return 404; }
     location ~ /\. { deny all; access_log off; }
-    access_log /dev/stdout combined if=$mothership_log;
+    access_log /dev/stdout combined if=$other_access;
+    access_log /dev/stdout library if=$library_timing;
     error_log /dev/stderr notice;
 }
 '''
@@ -1743,7 +1773,7 @@ class Stack:
                 role="postgres",
                 name=self.namespace.containers["postgres"],
                 image=IMAGES["postgres"],
-                cpus=1,
+                cpus=2,
                 memory="1G",
                 env=(
                     "PGDATA=/var/lib/postgresql/data/pgdata",

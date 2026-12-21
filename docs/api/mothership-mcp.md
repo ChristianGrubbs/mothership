@@ -33,6 +33,18 @@ runs one copy per open agent session, and at about 100 MB of PHP per copy that i
 
 ### The launcher
 
+For a known asset ID, use `library_get_asset` and `library_list_stack` directly. Stack pages default to 50 files.
+Set `limit: 250` to read up to 250 files in one call. Pass the returned `next_after_id` as `after_id` until the cursor is null.
+Use `extension` and `name` to narrow a known stack before paging. For known folders, browse with `library_list_folders`
+and scope `library_search` by `folder_id`.
+
+With the CLI, `mothership show ASSET_ID` reads a known asset and `mothership stack ASSET_ID` lists its stack.
+Use `mothership ls --folder FOLDER_ID --limit 250 --page 1` for a known folder. Add
+`--param filter_file_name=NAME` for a filename substring without ranked text search. Page the folder until exhausted.
+A filename filter lists asset names, so inspect the known stack to find its editable source or export names.
+Keep broader duplicate discovery before saving new work. If piping results, keep the reader alive through the producer's
+deadline and check both exit statuses.
+
 `tools/mcp-launcher/launcher.py` and `bridge.py` use only the Python standard library.
 
 - **No network until it is needed.** `initialize` and `tools/list` are answered from `tools_manifest.json`. The first
@@ -97,7 +109,7 @@ runs one copy per open agent session, and at about 100 MB of PHP per copy that i
 | `MOTHERSHIP_MCP_STATE_DIR` | Where the token refresh lock lives (default `~/Library/Caches/mothership-mcp`). |
 | `MOTHERSHIP_MCP_SECURITY_BIN` | The Keychain command (default `/usr/bin/security`). |
 | `MOTHERSHIP_MCP_PHP` | The PHP binary `--write-manifest` and `--check-manifest` run (default `php`). Not used while serving. |
-| `MOTHERSHIP_MCP_LAUNCHER_LOG` | `1` or `true` writes redacted JSONL: operation, outcome, HTTP status, size and timing, never a credential, token, path, name, title or byte content. |
+| `MOTHERSHIP_MCP_LAUNCHER_LOG` | `1` or `true` writes redacted JSONL: operation, outcome, HTTP status, size and timing, never a credential, token, path, name, title or byte content. `tool.queue` seconds measure waiting before execution; `tool.call` seconds measure service time. Both share an operation ID. Calls remain serialized. |
 | `MOTHERSHIP_MCP_LAUNCHER_LOG_PATH` | Where that log goes (default `~/Library/Logs/mothership-mcp-launcher.jsonl`). |
 
 ### Saving in parts from any client
@@ -269,7 +281,7 @@ A hidden asset or folder answers `Not found.` exactly like a missing one.
 | `library_list_folders` | Folders the account can open; `parent_id`, `name`, pages of 500. | folder access |
 | `library_create_folder` | A subfolder under `parent_id`, as the Library's New folder makes it (the creator keeps access to it). An existing visible folder of that name (either case) under the same parent is returned with `created: false`. | `dam.directory.store`; access to the parent |
 | `library_get_asset` | Title, file name, kind, size, sha256 and pixel size of the main file, folders, tags, stack size, `has_proxy`, and the producer, provenance and notes recorded by `library_save`. | `dam.asset`; the listing rule |
-| `library_list_stack` | The files stacked in one asset: `file_id`, `label`, `extension`, `size`, `sha256`, `is_cover`, `producer`. Filters `extension` and `name`, pages of 50. | `dam.asset.download`; download access |
+| `library_list_stack` | Returns `file_id`, `label`, `extension`, `size`, `sha256`, `is_cover` and `producer`. Filters by `extension` and `name`. Pages default to 50 files and accept `limit` from 1 to 250. | `dam.asset.download` and download access |
 | `library_fetch` | Copies the main file, one stack file (`file_id`) or a video's 1080p web proxy (`proxy: true`) into `dest_dir`. Returns `path`, `sha256`, `size` and pixel size. | `dam.asset.download`; download access |
 | `library_save` | Saves a local file (`local_path`) as a new asset in `folder_id`, or as a new member of `stack_asset_id`'s stack (cover unchanged). Records `producer`, `provenance`, `notes` and `evidence`; sets `title` (new asset only) and `tags` (on the new asset, or on the stack asset). | new asset: `dam.asset.upload` and access to the folder; stack: `dam.asset.files.store`, `dam.asset.edit` and edit access; tags: `dam.asset.tag` |
 | `library_update` | Changes `title`, adds `tags_add`, removes `tags_remove` (recorded as a removal, so automatic tagging does not restore it). | title: `dam.asset.update`; tags: `dam.asset.tag`; edit access |

@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Mothership\DAM\AiIndex\AiIndexStore;
@@ -9,6 +10,73 @@ use Mothership\DAM\AiIndex\SmartSearch;
 use Mothership\DAM\AiIndex\VectorCodec;
 use Mothership\DAM\Models\Asset;
 use Mothership\DAM\Models\Directory;
+
+it('restores search planner settings after nested success and SQL failure', function () {
+    if (DB::connection()->getDriverName() !== 'pgsql') {
+        test()->markTestSkipped('Needs PostgreSQL.');
+    }
+    DB::selectOne("SELECT word_similarity('', '')");
+    $settings = fn () => (array) DB::selectOne("SELECT current_setting('jit') AS jit, current_setting('pg_trgm.word_similarity_threshold') AS threshold");
+    $original = $settings();
+    $fetch = new ReflectionMethod(SmartSearch::class, 'searchQuery');
+    $search = app(SmartSearch::class);
+    DB::beginTransaction();
+    try {
+        DB::selectOne("SELECT set_config('jit', 'on', true), set_config('pg_trgm.word_similarity_threshold', '0.42', true)");
+        $before = $settings();
+        $inside = $fetch->invoke($search, $settings, 0.59);
+        expect($inside)->toBe(['jit' => 'off', 'threshold' => '0.59'])
+            ->and($settings())->toBe($before);
+        try {
+            $fetch->invoke($search, fn () => DB::selectOne('SELECT 1 / 0'), 0.59);
+            test()->fail('Expected SQL failure');
+        } catch (QueryException) {
+            expect($settings())->toBe($before);
+        }
+        expect($fetch->invoke($search, fn () => 17))->toBe(17)
+            ->and($settings())->toBe($before);
+    } finally {
+        DB::rollBack();
+    }
+    expect($settings())->toBe($original);
+});
+
+it('preserves indexed lexical scores and authorized card and slot ordering at configurable cutoffs', function () {
+    if (DB::connection()->getDriverName() !== 'pgsql') {
+        test()->markTestSkipped('Needs PostgreSQL.');
+    }
+    config(['ai-index.lexical' => 'auto']);
+    $cards = [];
+    foreach (['marching band', 'map', 'happy graduate', 'café poster', 'unrelated'] as $text) {
+        $asset = Asset::factory()->create(['file_name' => 'image.bin']);
+        DB::table('dam_ai_index')->insert(['asset_id' => $asset->id, 'status' => 'done', 'caption' => $text, 'created_at' => now(), 'updated_at' => now()]);
+        app(AiIndexStore::class)->refreshLexical($asset);
+        $cards[] = $asset->id;
+    }
+    $member = Asset::factory()->create(['file_name' => 'slot.bin', 'merged_into_id' => $cards[0]]);
+    DB::table('dam_ai_index')->insert(['asset_id' => $member->id, 'status' => 'done', 'caption' => 'café marching poster', 'created_at' => now(), 'updated_at' => now()]);
+    app(AiIndexStore::class)->refreshLexical($member);
+    $lexical = new ReflectionMethod(SmartSearch::class, 'lexical');
+    foreach ([0.0, 0.001, 0.5, 0.6, 1.0] as $cutoff) {
+        config(['ai-index.trigram_threshold' => (string) $cutoff]);
+        foreach (['map', 'marchng', 'happiness', 'cafe', 'poster', 'nothingmatches'] as $term) {
+            foreach ([$cards, [$cards[0]], []] as $allowed) {
+                $members = in_array($cards[0], $allowed, true) ? [$member->id => $cards[0]] : [];
+                $rows = DB::table('dam_ai_index')->whereIn('asset_id', [...$allowed, ...array_keys($members)])
+                    ->whereRaw("(search_tsv @@ websearch_to_tsquery('english', unaccent(?)) OR word_similarity(unaccent(?), lexical_text) >= ?)", [$term, $term, $cutoff])
+                    ->selectRaw("asset_id, ts_rank_cd(search_tsv, websearch_to_tsquery('english', unaccent(?))) + word_similarity(unaccent(?), lexical_text) AS score", [$term, $term])->get();
+                $scores = [];
+                foreach ($rows as $row) {
+                    $id = $members[(int) $row->asset_id] ?? (int) $row->asset_id;
+                    $scores[$id] = max($scores[$id] ?? 0.0, (float) $row->score);
+                }
+                uksort($scores, fn ($a, $b) => [$scores[$b], $b] <=> [$scores[$a], $a]);
+                [$actual] = $lexical->invoke(app(SmartSearch::class), Asset::query()->whereIn('id', $allowed), $term, $members);
+                expect($actual)->toBe(array_keys($scores));
+            }
+        }
+    }
+});
 
 // The only test that runs the full-text and trigram leg; every other search test forces the LIKE fallback.
 it('finds by stemming, accents and typos through PostgreSQL full-text and trigram search', function () {

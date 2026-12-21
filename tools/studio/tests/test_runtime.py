@@ -722,7 +722,15 @@ class RuntimeContractTest(unittest.TestCase):
             with self.subTest(config=name):
                 # The flag defaults to 1, so every other request is still logged.
                 self.assertIn("map $host $mothership_log {\n    default 1;\n}", config)
-                self.assertIn("access_log /dev/stdout combined if=$mothership_log;", config)
+                self.assertIn("access_log /dev/stdout combined if=$other_access;", config)
+                self.assertIn("access_log /dev/stdout library if=$library_timing;", config)
+                self.assertIn('map "$mothership_log:$library_route" $other_access', config)
+                self.assertIn('map "$mothership_log:$library_route" $library_timing', config)
+                timing = config.split("log_format library escape=json ", 1)[1].split(";", 1)[0]
+                self.assertEqual(set(re.findall(r"\$\w+", timing)), {
+                    "$time_iso8601", "$request_id", "$library_route", "$status",
+                    "$body_bytes_sent", "$request_time", "$upstream_response_time",
+                })
             for uri in pages:
                 with self.subTest(config=name, uri=uri):
                     chosen = nginx_select(locations, uri)
@@ -2749,7 +2757,7 @@ class StageNamespaceTest(unittest.TestCase):
             specs["fpm"], network=runtime.NETWORK_NAME, owner=runtime.OWNER_VALUE,
         ).digest())
         self.assertEqual({role: (spec.cpus, spec.memory) for role, spec in specs.items()}, {
-            "postgres": (1, "1G"), "redis": (1, "256M"), "elasticsearch": (1, "1G"),
+            "postgres": (2, "1G"), "redis": (1, "256M"), "elasticsearch": (1, "1G"),
             "mailpit": (1, "256M"), "looper": (2, "4G"), "fpm": (2, "4G"),
             "queue": (2, "2G"), "panorama_queue": (4, "6G"), "stylepress_queue": (1, "1G"),
             "vectorization_queue": (1, "1G"), "ai_index_queue": (1, "1G"), "scheduler": (1, "1G"),

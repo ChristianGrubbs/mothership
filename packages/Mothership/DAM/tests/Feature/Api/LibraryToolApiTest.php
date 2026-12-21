@@ -87,6 +87,22 @@ beforeEach(function () {
     ];
 });
 
+it('supports bounded stack limits and exact cursor continuation without changing the default', function () {
+    $stack = hubAsset($this->folder);
+    $id = (int) $stack->id;
+    $route = 'admin.api.dam.library_tools.list_stack';
+    $default = ($this->send)($route, ['asset_id' => $id])->assertOk()->json('result');
+    expect($default['limit'])->toBe(50);
+    $wide = ($this->send)($route, ['asset_id' => $id, 'limit' => 250])->assertOk()->json('result');
+    expect($wide['limit'])->toBe(250)->and($wide['files'])->toBe($default['files']);
+    $first = ($this->send)($route, ['asset_id' => $id, 'limit' => 1])->assertOk()->json('result');
+    expect($first['files'])->toHaveCount(1);
+    ($this->send)($route, ['asset_id' => $id, 'limit' => 0])->assertUnprocessable();
+    ($this->send)($route, ['asset_id' => $id, 'limit' => 251])->assertUnprocessable();
+    ($this->send)($route, ['asset_id' => $id, 'after_id' => $first['files'][0]['file_id']])
+        ->assertOk()->assertJsonPath('result.files', [])->assertJsonPath('result.next_after_id', null);
+});
+
 afterEach(function () {
     File::deleteDirectory($this->scratch);
 });

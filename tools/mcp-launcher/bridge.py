@@ -960,7 +960,7 @@ class Worker:
 
     def submit(self, request_id, params: dict) -> None:
         self.submitted += 1
-        self.jobs.put((request_id, params))
+        self.jobs.put((request_id, params, time.monotonic()))
 
     def cancel(self, request_id) -> None:
         self.cancelled.add(request_id)
@@ -991,6 +991,7 @@ class Worker:
             if job is None:
                 return
             self.log.operation = os.urandom(16).hex()
+            self.log.event("info", "tool.queue", "Worker._run", {"seconds": round(time.monotonic() - job[2], 3)})
             self._handle(request_id=job[0], params=job[1])
             self.log.operation = None
             self.finished += 1

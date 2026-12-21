@@ -47,6 +47,24 @@ function assetWithoutLibraryFile(array $attributes, string $bytes): Asset
     return $asset;
 }
 
+it('keeps the current file reference, media and navigation in the smaller grid preview', function () {
+    $asset = assetWithoutLibraryFile([
+        'file_name' => 'modal.png', 'file_type' => 'image', 'mime_type' => 'image/png',
+        'extension' => 'png', 'path' => 'assets/Root/modal.png',
+    ], readSeamPng());
+    $url = route('admin.dam.assets.show', $asset->id).'?directory_id=all';
+    // This fixture is 2:1. The first view records its dimensions, changing later panorama classification.
+    $this->getJson($url.'&modal=1')->assertOk();
+    expect(app(ContentStore::class)->current($asset->fresh())->technical['width'])->toBe(640);
+    $full = $this->getJson($url)->assertOk()->assertJsonStructure(['detailFields', 'badgeCounts', 'assetTotal'])->json();
+    $modal = $this->getJson($url.'&modal=1')->assertOk()
+        ->assertJsonMissingPath('detailFields')->assertJsonMissingPath('badgeCounts')->assertJsonMissingPath('assetTotal')->json();
+    expect($modal['fileReference']['asset_id'])->toBe($asset->id);
+    foreach (['fileReference', 'previewPath', 'playbackSource', 'mediaUrl', 'directoryBreadcrumb', 'previousAssetId', 'nextAssetId', 'attachmentCount'] as $key) {
+        expect($modal[$key])->toEqual($full[$key]);
+    }
+});
+
 /** The bytes a local response carries (a BinaryFileResponse or an in-memory body). */
 function readSeamBody($response): string
 {

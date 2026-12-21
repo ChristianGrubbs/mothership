@@ -70,6 +70,15 @@ directories every five minutes. This mount is required even with remote asset st
 
 ## Operating
 
+PostgreSQL has two CPUs and 1 GiB. The on-demand PHP pool has ten workers.
+For Library performance, read the `library.request` JSON lines in the nginx container log.
+Group by `ctx.route` and `ctx.status`. Compare `ctx.seconds` with `ctx.upstream_seconds`
+before changing concurrency. The upstream field is a string because a request can have
+no upstream or multiple attempts. These JSON records replace combined access log lines
+for the listed Library routes. They omit client addresses, user agents, referrers,
+query strings and file identifiers. Other routes keep the combined format.
+Web page bundles remain excluded from access logs.
+
 ```bash
 cd /srv/mothership
 git -C source pull --ff-only          # the commit to deploy

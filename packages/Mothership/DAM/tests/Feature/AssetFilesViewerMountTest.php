@@ -21,4 +21,9 @@ it('mounts exactly one shared lightbox on the Files and Relationships tabs and n
     expect($mounts('?files'))->toBe(1)
         ->and($mounts('?relationships'))->toBe(1)
         ->and($mounts(''))->toBe(0);
+
+    $edit = route('admin.dam.assets.edit', $asset->id);
+    $this->get($edit)->assertDontSee('id="v-dam-asset-files-template"', false);
+    $this->get($edit.'?files&file=12')->assertSee('id="v-dam-asset-files-template"', false);
+    $this->get($edit.'?relationships&files')->assertDontSee('id="v-dam-asset-files-template"', false);
 });
