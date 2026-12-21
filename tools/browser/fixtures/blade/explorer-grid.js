@@ -35,6 +35,9 @@ app.component('v-dam-explorer-grid', {
     },
 
     computed: {
+        selectionIndex() {
+            return new Set(this.selection.ids.map(item => JSON.stringify([item.type, item.id])));
+        },
         tileGridStyle() {
             return {'--dam-tile-scale': this.tileSize / 100};
         },
@@ -42,7 +45,7 @@ app.component('v-dam-explorer-grid', {
 
     methods: {
         isSelectedById(id, type) {
-            return this.selection.ids.some(i => i.id === id && i.type === type);
+            return this.selectionIndex.has(JSON.stringify([type, id]));
         },
         onDragStart(e, d) {
             e.dataTransfer.setData('application/json', JSON.stringify({

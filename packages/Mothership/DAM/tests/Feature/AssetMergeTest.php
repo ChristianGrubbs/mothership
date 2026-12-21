@@ -962,7 +962,8 @@ it('offers Merge into… in the Library only to an editor, and lists the merges 
     $library = $this->get(route('admin.dam.assets.index'))->assertOk()->getContent();
     expect($library)->toContain('data-dam-merge-action')->toContain('v-dam-merge-dialog')->toContain('data-dam-ctx-add-to-stack')->toContain('data-dam-ctx-create-stack');
     $this->postJson(route('admin.dam.assets.merges.store', $dest->id), ['sources' => [$source->id]])->assertCreated();
-    expect($this->get(route('admin.dam.assets.edit', $dest->id))->assertOk()->getContent())->toContain('v-dam-asset-merges');
+    $this->get(route('admin.dam.assets.edit', $dest->id).'?files')->assertOk()
+        ->assertSee('<v-dam-asset-merges', false);
     $this->getJson(route('admin.dam.assets.merges.index', $dest->id))->assertOk()->assertJsonPath('can_edit', true)->assertJsonPath('merges.0.source.name', 'source.png');
 
     // A viewer without the edit right sees no merge action and cannot merge.
@@ -1440,7 +1441,7 @@ it('names the merge that linked a file into a stack, so its row can offer Remove
 it('renders Remove from stack on a merged file\'s row instead of the delete action', function () {
     $dest = mergeUpload($this, $this->folder, mergePng(8, [10, 60, 200], 'destination.png'));
 
-    $page = $this->get(route('admin.dam.assets.edit', $dest->id))->assertOk()->getContent();
+    $page = $this->get(route('admin.dam.assets.edit', $dest->id).'?files')->assertOk()->getContent();
 
     expect($page)->toContain('data-dam-file-unstack')->toContain('removeFromStack')->toContain('promoteNow')
         ->and($page)->toContain('v-if="!file.merge_id && file.role');

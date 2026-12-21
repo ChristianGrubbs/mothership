@@ -7,6 +7,7 @@ namespace Mothership\DAM\AiIndex;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\LazyCollection;
 use InvalidArgumentException;
 use LogicException;
 use Mothership\DAM\Services\ExplorerSearchPredicate;
@@ -181,10 +182,15 @@ class SmartSearch
             ->when($members !== [], fn ($ids) => $ids->orWhereIn('asset_id', $this->memberRows(candidates: $candidates)->select('id'))));
 
         if (config('ai-index.lexical') !== 'like' && DB::connection()->getDriverName() === 'pgsql') {
-            $rows = DB::table('dam_ai_index')->tap($searched)
-                ->whereRaw("(search_tsv @@ websearch_to_tsquery('english', unaccent(?)) OR word_similarity(unaccent(?), lexical_text) >= ?)", [$query, $query, (float) config('ai-index.trigram_threshold')])
+            $threshold = (float) config('ai-index.trigram_threshold');
+            // The index operator is only a superset filter: retain the exact score cutoff.
+            $lower = is_finite($threshold) && $threshold > 0.01 && $threshold <= 1 ? $threshold - 0.01 : null;
+            $predicate = $lower === null ? '' : 'unaccent(?) <% lexical_text AND ';
+            $bindings = $lower === null ? [$query, $query, $threshold] : [$query, $query, $query, $threshold];
+            $rows = $this->searchQuery(callback: fn () => DB::table('dam_ai_index')->tap($searched)
+                ->whereRaw("(search_tsv @@ websearch_to_tsquery('english', unaccent(?)) OR ({$predicate}word_similarity(unaccent(?), lexical_text) >= ?))", $bindings)
                 ->selectRaw("asset_id, ts_rank_cd(search_tsv, websearch_to_tsquery('english', unaccent(?))) + word_similarity(unaccent(?), lexical_text) AS score", [$query, $query])
-                ->get();
+                ->get(), wordThreshold: $lower);
         } else {
             $likeRows = DB::table('dam_ai_index')->tap($searched);
             SearchTerms::apply($likeRows, $query, fn ($w, string $pattern) => $w->whereRaw(SearchTerms::likeSql('lexical_text'), [$pattern]));
@@ -366,13 +372,52 @@ class SmartSearch
     {
         // Seek on the primary key. Offset pagination repeatedly sorted and discarded earlier
         // vectors, including every page's text. Preserve id order for ties and bound PDO memory.
-        return DB::table('dam_ai_vectors')
+        $query = DB::table('dam_ai_vectors')
             ->where(fn ($ids) => $ids->whereIn('asset_id', (clone $candidates)->toBase()->select('dam_assets.id'))
                 ->when($members !== [], fn ($ids) => $ids->orWhereIn('asset_id', $this->memberRows(candidates: $candidates)->select('id'))))
             ->when($kind !== null, fn ($q) => $q->where('kind', $kind))
             ->select(['id', 'asset_id', 'kind', 'page', 'vector'])
-            ->selectRaw("CASE WHEN kind = 'pdf_page' THEN text END AS snippet_text")
-            ->lazyById(1000);
+            ->selectRaw("CASE WHEN kind = 'pdf_page' THEN text END AS snippet_text");
+
+        return new LazyCollection(function () use ($query) {
+            $lastId = 0;
+            do {
+                $rows = $this->searchQuery(callback: fn () => (clone $query)->where('id', '>', $lastId)->orderBy('id')->limit(1000)->get());
+                foreach ($rows as $row) {
+                    $lastId = $row->id;
+                    yield $row;
+                }
+            } while ($rows->count() === 1000);
+        });
+    }
+
+    /** Scope planner settings to the actual SQL fetch, including inside a caller's transaction. */
+    private function searchQuery(callable $callback, ?float $wordThreshold = null): mixed
+    {
+        $connection = DB::connection();
+        if ($connection->getDriverName() !== 'pgsql') {
+            return $callback();
+        }
+
+        // Laravel creates a savepoint when nested. Failure rolls settings back with that savepoint;
+        // success restores them explicitly because releasing a savepoint retains SET LOCAL changes.
+        return $connection->transaction(function () use ($connection, $callback, $wordThreshold) {
+            $before = $connection->selectOne("SELECT current_setting('jit') AS jit");
+            $connection->selectOne("SELECT set_config('jit', 'off', true)");
+            if ($wordThreshold !== null) {
+                // Load pg_trgm's GUC definitions on a fresh connection before reading its setting.
+                $connection->selectOne("SELECT word_similarity('', '')");
+                $before->threshold = $connection->selectOne("SELECT current_setting('pg_trgm.word_similarity_threshold') AS value")->value;
+                $connection->selectOne("SELECT set_config('pg_trgm.word_similarity_threshold', ?, true)", [(string) $wordThreshold]);
+            }
+            $result = $callback();
+            $connection->selectOne("SELECT set_config('jit', ?, true)", [$before->jit]);
+            if ($wordThreshold !== null) {
+                $connection->selectOne("SELECT set_config('pg_trgm.word_similarity_threshold', ?, true)", [$before->threshold]);
+            }
+
+            return $result;
+        });
     }
 
     private function log(string $event, array $ctx): void

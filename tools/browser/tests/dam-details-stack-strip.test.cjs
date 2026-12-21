@@ -119,8 +119,9 @@ async function newPage(browser, viewport) {
 }
 
 /** The details-page viewer plus the real strip, with the stack's files served by a stubbed list request. */
-async function mountViewer(browser, {viewport = {width: 1280, height: 900}, canList = true, infoOpen = false, count = 3, inline = false, editor = false, stackFiles = files} = {}) {
+async function mountViewer(browser, {viewport = {width: 1280, height: 900}, canList = true, infoOpen = false, count = 3, inline = false, editor = false, stackFiles = files, intersectionObserver = true} = {}) {
     const page = await newPage(browser, viewport);
+    if (! intersectionObserver) await page.evaluate(() => { window.IntersectionObserver = undefined; });
     const entry = read('asset/preview-modal.blade.php');
     const stripSource = read('asset/preview-modal/attachments/strip-script.blade.php');
     const component = (source, from) => replaceCalls(source.slice(from).replace(/<\/script>[\s\S]*$/, ''), (expression) => {
@@ -187,7 +188,7 @@ async function mountViewer(browser, {viewport = {width: 1280, height: 900}, canL
         app.config.globalProperties.$emitter = window.emitter;
         // `window.listFails` makes the stack's file list (and a reorder) fail, as a dropped connection would.
         app.config.globalProperties.$axios = {
-            get: async () => { if (window.listFails) throw new Error('offline'); return {data: {files: window.stackFiles, can_edit: false}}; },
+            get: async () => { window.fileListRequests = (window.fileListRequests || 0) + 1; if (window.listFails) throw new Error('offline'); return {data: {files: window.stackFiles, can_edit: false}}; },
             put: async () => { if (window.listFails) throw new Error('offline'); return {data: {files: window.stackFiles}}; },
         };
         window.modal = app.mount('#app');
@@ -199,6 +200,119 @@ async function mountViewer(browser, {viewport = {width: 1280, height: 900}, canL
 }
 
 const tile = (page, name) => page.locator(`[data-dam-strip-item][aria-label="View ${name}"]`);
+
+test('file-list cache discards grid permissions, stale generations, visibility and merge results', async () => {
+    const vm = require('node:vm');
+    const source = read('asset/preview-modal/attachments/strip-script.blade.php');
+    const events = {}, documentEvents = {};
+    const scope = {window: {}, document: {addEventListener: (event, fn) => {documentEvents[event] = fn;}}};
+    vm.runInNewContext(source.slice(source.indexOf('window._damFileLists ='), source.indexOf('// Viewing one file')), scope);
+    const cache = scope.window._damFileLists;
+    let calls = 0;
+    const emitter = {on: (event, fn) => {events[event] = fn;}};
+    const http = {get: async () => ({data: {can_edit: ++calls === 1}})};
+    const get = (extra = {}) => cache.get({assetId: 7, url: '/files', http, emitter, ...extra});
+    assert.equal((await get()).data.can_edit, true);
+    assert.equal((await get()).data.can_edit, false);
+    await get({retain: true}); const settled = calls;
+    await get({retain: true}); assert.equal(calls, settled);
+    for (const invalidate of [documentEvents.visibilitychange, events['dam:merge-done'], events['dam:permissions-changed'], events['dam-asset-files-updated']]) {
+        invalidate(); await get({retain: true});
+    }
+    assert.equal(calls, settled + 4);
+    let resolve;
+    const pending = get({refresh: true, http: {get: () => new Promise(done => {resolve = done;})}});
+    const stale = assert.rejects(pending, /Stale file list/);
+    await get({assetId: 8}); resolve({data: {files: []}}); await stale;
+});
+
+test('Details restores the linked member from the refreshed strip when visibility changes during load', async () => {
+    const vm = require('node:vm');
+    const window = {location: {search: '?file=12'}};
+    const events = {};
+    const scope = {window, URLSearchParams, document: {addEventListener: (event, fn) => { events[event] = fn; }}};
+    const strip = read('asset/preview-modal/attachments/strip-script.blade.php');
+    vm.runInNewContext(strip.slice(strip.indexOf('window._damFileLists ='), strip.indexOf('// Viewing one file')), scope);
+    const source = read('asset/preview-modal.blade.php');
+    const start = source.indexOf('async restoreRequestedMember()');
+    const method = replaceCalls(source.slice(start, source.indexOf('openPreview()', start)), () => "'/files/__ASSET__'");
+    const restore = vm.runInNewContext('({' + method + '})', scope).restoreRequestedMember;
+    const pending = [];
+    const http = {get: () => new Promise(resolve => pending.push(resolve))};
+    const selected = [];
+    const state = {previewData: {id: 7}, $axios: http, switchStackedFile: file => selected.push(file.id)};
+    const restoring = restore.call(state);
+    // Hide, show and hide once more before the final visible strip refresh.
+    for (let index = 0; index < 3; index++) {
+        events.visibilitychange();
+        pending[index]({data: {files: []}});
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(pending.length, index + 2);
+    }
+    events.visibilitychange();
+    const refresh = window._damFileLists.get({assetId: 7, url: '/files/7', http, retain: true});
+    pending[3]({data: {files: []}});
+    pending[4]({data: {files: [{id: 12, asset_id: 7, attachment_id: 2}]}});
+    await Promise.all([restoring, refresh]);
+    assert.deepEqual(selected, [12]);
+    assert.equal(state.memberUnavailable, false);
+    assert.equal(state.memberPending, false);
+    assert.equal(pending.length, 5);
+});
+
+test('restoring a linked member stops after a denial, navigation or unmount during refresh', async () => {
+    const vm = require('node:vm');
+    const source = read('asset/preview-modal.blade.php');
+    const start = source.indexOf('async restoreRequestedMember()');
+    const method = replaceCalls(source.slice(start, source.indexOf('openPreview()', start)), () => "'/files/__ASSET__'");
+    for (const reason of ['denied', 'navigated', 'disposed']) {
+        const window = {location: {search: '?file=12'}};
+        const restore = vm.runInNewContext('({' + method + '})', {window, URLSearchParams}).restoreRequestedMember;
+        let calls = 0;
+        const state = {previewData: {id: 7}, $axios: {get: async () => {
+            calls++;
+            if (calls > 2) throw new Error('unexpected retry');
+            if (calls === 2) {
+                if (reason === 'denied') throw new Error('Forbidden');
+                if (reason === 'navigated') window.location.search = '?file=13';
+                if (reason === 'disposed') state._memberDisposed = true;
+            }
+            throw Object.assign(new Error('Stale file list'), {staleFileList: true});
+        }}};
+        await restore.call(state);
+        assert.equal(calls, 2, reason);
+        assert.equal(Boolean(state.memberUnavailable), reason === 'denied', reason);
+        assert.equal(state.memberPending, false);
+    }
+});
+
+browserTest('performance: Details inline and viewer share one list, edits invalidate it', () => withBrowser(async browser => {
+    const page = await mountViewer(browser, {inline: true});
+    await page.waitForFunction(() => window.fileListRequests >= 1);
+    const before = await page.evaluate(() => window.fileListRequests);
+    await page.evaluate(() => window.modal.openPreview());
+    await page.locator('[data-test-viewer] [data-dam-strip-item]').first().waitFor();
+    assert.equal(await page.evaluate(() => window.fileListRequests), before);
+    await page.evaluate(() => window.emitter.emit('dam-asset-files-updated', {assetId: 7}));
+    await page.waitForFunction(n => window.fileListRequests > n, before);
+    assert.equal(await page.evaluate(() => window.fileListRequests), before + 1);
+    assert.deepEqual(page.problems, []);
+}));
+
+for (const intersectionObserver of [true, false]) browserTest(`performance: 114 strip thumbnails request only visible items and admit a navigated item (observer=${intersectionObserver})`, () => withBrowser(async browser => {
+    const stackFiles = Array.from({length: 114}, (_, i) => ({...files[1], id: i + 1, attachment_id: i + 11, label: `Member${i}.png`, thumbnail_url: `/thumb/${i}.svg`, is_representative: i === 0}));
+    const page = await mountViewer(browser, {stackFiles, count: 114, intersectionObserver});
+    await page.addStyleTag({content: '.flex{display:flex}.overflow-x-auto{overflow-x:auto}[data-dam-attachment-strip]{position:fixed;top:0;left:0;width:700px;background:white}[data-dam-strip-item]{flex:none;width:100px}.dam-strip__thumb img{width:80px;height:60px}'});
+    const requests = new Set();
+    page.on('request', request => {if (request.url().includes('/thumb/')) requests.add(request.url());});
+    await page.evaluate(() => window.modal.openPreview());
+    await page.waitForFunction(() => [...document.querySelectorAll('[data-dam-strip-item] img')].some(el => el.getAttribute('src')));
+    assert.ok(requests.size < 20, `Unexpected thumbnail burst: ${requests.size}`);
+    await tile(page, 'Member100.png').evaluate(el => el.click());
+    await page.waitForFunction(() => [...document.images].some(el => el.src.endsWith('/thumb/100.svg')));
+    assert.ok(requests.size < 40);
+    assert.deepEqual(page.problems, []);
+}));
 
 browserTest('strip uses one tab stop, arrows and Home/End move focus without selection, Enter selects', () => withBrowser(async (browser) => {
     const page = await mountViewer(browser);
@@ -908,7 +1022,7 @@ function viewerWithStack() {
         return context.window._damShownStackFile;
     })();
     const stack = (() => {
-        const context = {window: {MothershipNameTail: (name) => ({head: name, tail: ''})}};
+        const context = {document: {addEventListener() {}}, window: {MothershipNameTail: (name) => ({head: name, tail: ''})}};
         vm.createContext(context);
         const source = read('asset/preview-modal/attachments/strip-script.blade.php');
         vm.runInContext(source.match(/<script>([\s\S]*?)<\/script>/)[1].replace("@json(trans('dam::app.admin.dam.asset.files.roles'))", '{}'), context);
@@ -1168,6 +1282,13 @@ browserTest('strip: a healthy thumbnail has no fallback tile, a failed or absent
     const page = await mountViewer(browser, {stackFiles: stack, count: stack.length});
     await page.evaluate(() => { window.MothershipAdobe = {icon: () => 'data:image/svg+xml;base64,PHN2Zy8+', tile: () => ''}; window.modal.openPreview(); });
     await tile(page, 'None.png').waitFor();
+    for (const name of ['Cover.png', 'Plain.pdf', 'Lost.pdf', 'Art.ai', 'Gone.ai']) {
+        await tile(page, name).scrollIntoViewIfNeeded();
+        await page.waitForFunction(label => {
+            const item = [...document.querySelectorAll('[data-dam-strip-item]')].find(el => el.getAttribute('aria-label') === `View ${label}`);
+            return item?.querySelector('.dam-strip__type') || item?.querySelector('img')?.getAttribute('src');
+        }, name);
+    }
     await page.waitForFunction(() => [...document.querySelectorAll('[data-dam-strip-item] img:not([data-dam-strip-adobe-mark])')].every((img) => img.complete));
     // The failed pictures' error events land, and Vue re-renders those tiles, before anything is read.
     await tile(page, 'Gone.ai').locator('.dam-strip__type').waitFor();

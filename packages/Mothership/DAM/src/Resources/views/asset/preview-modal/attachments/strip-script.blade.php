@@ -1,6 +1,35 @@
 @once
 @include('dam::components.shared.name-tail')
 <script>
+    // Page-lifetime requests are shared by the inline strip, requested member and viewer strip.
+    window._damFileLists = (() => {
+        let entry = null;
+        const clear = () => { entry = null; };
+        globalThis.document?.addEventListener?.('visibilitychange', clear);
+        const emitters = new WeakSet();
+        return {
+            clear,
+            get({assetId, url, http, emitter, retain = false, refresh = false}) {
+                if (emitter && ! emitters.has(emitter)) {
+                    emitters.add(emitter);
+                    for (const event of ['dam-asset-files-updated', 'dam:merge-done', 'dam:permissions-changed']) emitter.on(event, clear);
+                }
+                const key = Number(assetId);
+                if (refresh || entry?.key !== key) clear();
+                if (! entry) {
+                    const current = {key, retain};
+                    current.pending = http.get(url).then(response => {
+                        if (entry !== current) throw Object.assign(new Error('Stale file list'), {staleFileList: true});
+                        if (! current.retain) clear();
+                        return response;
+                    }, error => { if (entry === current) clear(); throw error; });
+                    entry = current;
+                }
+                entry.retain ||= retain;
+                return entry.pending;
+            },
+        };
+    })();
     // Viewing one file of a stack inside a preview. Shared by the Library lightbox and the details page's viewer, which
     // spread `data` and `methods` into their components. The host supplies previewData, isOpen and its viewer reset methods.
     window._damStackSwitch = {
@@ -459,7 +488,7 @@
                 @drop.prevent="dropOn(index)"
             >
                 <span class="dam-strip__thumb">
-                    <img v-if="file.thumbnail_url && ! broken[file.id]" :src="file.thumbnail_url" alt="" loading="lazy" draggable="false" v-on:error="broken[file.id] = true">
+                    <img v-if="file.thumbnail_url && ! broken[file.id]" :ref="el => observeThumbnail(el, file.thumbnail_url)" alt="" draggable="false" v-on:error="broken[file.id] = true">
                     <img v-if="file.adobe && file.thumbnail_url && ! broken[file.id]" :src="adobeIcon(file.adobe)" alt="" class="dam-strip__overmark" draggable="false" :title="file.adobe.title" data-dam-strip-adobe-mark>
                     <span v-if="! file.thumbnail_url || broken[file.id]" class="dam-strip__type" :title="file.adobe?.title || null">
                         <img v-if="file.adobe" :src="adobeIcon(file.adobe)" alt="" class="dam-strip__mark" draggable="false">
@@ -545,13 +574,24 @@
         },
 
         watch: {
-            assetId() { this.splitNames = {}; },
+            assetId() { this.splitNames = {}; this.files = []; this.load(); },
             // A long strip scrolls sideways; the file now on screen comes into view.
             activeFileId() { this.revealViewing(); },
             files() { this.revealViewing(); },
         },
 
         mounted() {
+            this._onScopeChanged = () => {
+                this.canEdit = false;
+                if (! document.hidden) this.$nextTick(() => this.load());
+            };
+            document.addEventListener('visibilitychange', this._onScopeChanged);
+            this.$emitter.on('dam:merge-done', this._onScopeChanged);
+            this.$emitter.on('dam:permissions-changed', this._onScopeChanged);
+            this._onFilesUpdated = ({assetId} = {}) => {
+                if (Number(assetId) === Number(this.assetId)) this.$nextTick(() => this.load());
+            };
+            this.$emitter.on('dam-asset-files-updated', this._onFilesUpdated);
             // A 3D file just opened in the viewer was captured: its tile shows the picture without reloading the list.
             this._onFileThumbnail = ({ fileId, url } = {}) => {
                 for (const file of this.files) {
@@ -568,10 +608,70 @@
         },
 
         beforeUnmount() {
+            window.removeEventListener('scroll', this._fallbackThumbnails, true);
+            window.removeEventListener('resize', this._fallbackThumbnails);
+            document.removeEventListener('visibilitychange', this._onScopeChanged);
+            this.$emitter.off('dam:merge-done', this._onScopeChanged);
+            this.$emitter.off('dam:permissions-changed', this._onScopeChanged);
+            this.$emitter.off('dam-asset-files-updated', this._onFilesUpdated);
+            this._thumbnailObserver?.disconnect();
+            cancelAnimationFrame(this._thumbnailFrame);
             this.$emitter.off('dam:file-thumbnail-updated', this._onFileThumbnail);
         },
 
+        updated() {
+            for (const el of this._observedThumbnails || []) {
+                if (el.isConnected) continue;
+                this._thumbnailObserver?.unobserve(el);
+                this._thumbnailQueue?.delete(el);
+                this._observedThumbnails.delete(el);
+            }
+        },
+
         methods: {
+            observeThumbnail(el, url) {
+                if (! el) return;
+                if (el.dataset.thumbnailUrl === url) return;
+                el.dataset.thumbnailUrl = url;
+                el.removeAttribute('src');
+                (this._observedThumbnails ||= new Set()).add(el);
+                if (! window.IntersectionObserver) {
+                    if (! this._fallbackThumbnails) {
+                        this._fallbackThumbnails = () => {
+                            this._thumbnailQueue = new Set(this._observedThumbnails);
+                            if (! this._thumbnailFrame) this._thumbnailFrame = requestAnimationFrame(() => this.flushThumbnails());
+                        };
+                        window.addEventListener('scroll', this._fallbackThumbnails, true);
+                        window.addEventListener('resize', this._fallbackThumbnails);
+                    }
+                    this._fallbackThumbnails();
+                    return;
+                }
+                this._thumbnailObserver ||= new IntersectionObserver(entries => {
+                    this._thumbnailQueue ||= new Set();
+                    for (const entry of entries) {
+                        if (entry.isIntersecting) this._thumbnailQueue.add(entry.target);
+                        else this._thumbnailQueue.delete(entry.target);
+                    }
+                    if (! this._thumbnailFrame) this._thumbnailFrame = requestAnimationFrame(() => this.flushThumbnails());
+                }, { rootMargin: '0px', threshold: 0.01 });
+                this._thumbnailObserver.observe(el);
+            },
+            flushThumbnails() {
+                this._thumbnailFrame = null;
+                let admitted = 0;
+                for (const el of this._thumbnailQueue) {
+                    this._thumbnailQueue.delete(el);
+                    if (! el.isConnected) { this._thumbnailObserver?.unobserve(el); this._observedThumbnails.delete(el); continue; }
+                    const rect = el.getBoundingClientRect(), lane = el.closest('ol')?.getBoundingClientRect();
+                    if (rect.bottom <= 0 || rect.top >= innerHeight || rect.right <= 0 || rect.left >= innerWidth || (lane && (rect.right <= lane.left || rect.left >= lane.right))) continue;
+                    el.src = el.dataset.thumbnailUrl;
+                    this._thumbnailObserver?.unobserve(el);
+                    this._observedThumbnails.delete(el);
+                    if (++admitted === 4) break;
+                }
+                if (this._thumbnailQueue.size) this._thumbnailFrame = requestAnimationFrame(() => this.flushThumbnails());
+            },
             canPromote(file) {
                 return this.canEdit && Number(file.asset_id) === Number(this.assetId) && !! file.attachment_id && ! file.is_representative && ! ['proxy', 'thumbnail'].includes(file.role);
             },
@@ -611,10 +711,15 @@
                 this.$refs.items?.[target]?.focus({preventScroll: true});
                 this.$refs.items?.[target]?.scrollIntoView?.({block: 'nearest', inline: 'nearest'});
             },
-            async load() {
+            async load({refresh = false} = {}) {
+                if (this.countHint !== null && this.countHint <= 1) return;
+                if (! @json(bouncer()->hasPermission('dam.asset.files.index'))) return;
+                const generation = this._loadGeneration = (this._loadGeneration || 0) + 1;
                 try {
                     const url = "{{ route('admin.dam.assets.files.index', ['asset' => '__ASSET__']) }}".replace('__ASSET__', this.assetId);
-                    const response = await this.$axios.get(url);
+                    const assetId = this.assetId;
+                    const response = await window._damFileLists.get({assetId, url, http: this.$axios, emitter: this.$emitter, retain: !! this.$parent?.stackInline, refresh});
+                    if (Number(this.assetId) !== Number(assetId) || generation !== this._loadGeneration) return;
                     this.files = response.data?.files || [];
                     this.$emit('files-loaded', this.own);
                     this.canEdit = !! response.data?.can_edit && response.data?.can_edit_details !== false;
@@ -725,7 +830,7 @@
                     this.$emitter.emit('dam-asset-files-updated', { assetId: this.assetId });
                 } catch (error) {
                     this.$emitter.emit('add-flash', { type: 'error', message: error.response?.data?.message || "@lang('dam::app.admin.dam.asset.files.arrange-failed')" });
-                    this.load();
+                    this.load({refresh: true});
                 } finally {
                     this.saving = false;
                 }

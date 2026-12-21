@@ -291,18 +291,34 @@
                 if (raw === null) return;
                 const fileId = Number(raw);
                 const assetId = Number(this.previewData.id);
+                const stillRequested = () => ! this._memberDisposed && Number(this.previewData.id) === assetId
+                    && new URLSearchParams(window.location.search).get('file') === raw;
                 this.memberPending = true;
                 try {
                     if (query.getAll('file').length !== 1 || ! /^[1-9]\d*$/.test(raw) || ! Number.isSafeInteger(fileId)) throw new Error('Unavailable member');
-                    const {data} = await this.$axios.get(@js(route('admin.dam.assets.files.index', ['asset' => '__ASSET__'])).replace('__ASSET__', assetId));
-                    if (Number(this.previewData.id) !== assetId || new URLSearchParams(window.location.search).get('file') !== raw) return;
+                    const url = @js(route('admin.dam.assets.files.index', ['asset' => '__ASSET__'])).replace('__ASSET__', assetId);
+                    const request = () => window._damFileLists?.get({
+                        assetId, url, http: this.$axios, emitter: this.$emitter, retain: true,
+                    }) ?? this.$axios.get(url);
+                    // Only an invalidated list can trigger another attempt. Rejoin each
+                    // replacement while this link is current, never retry a denial.
+                    let data;
+                    while (stillRequested()) {
+                        try {
+                            data = (await request()).data;
+                            break;
+                        } catch (error) {
+                            if (! error?.staleFileList) throw error;
+                        }
+                    }
+                    if (! stillRequested()) return;
                     const files = (data?.files || []).filter((file) => Number(file.asset_id) === assetId && file.attachment_id && file.stack_member !== false);
                     const file = files.find((file) => Number(file.id) === fileId);
                     if (! file) throw new Error('Unavailable member');
                     this.memberUnavailable = false;
                     if (! this.switchStackedFile(file, files)) throw new Error('Member could not be shown');
                 } catch (_) {
-                    if (Number(this.previewData.id) === assetId && new URLSearchParams(window.location.search).get('file') === raw) this.memberUnavailable = true;
+                    if (stillRequested()) this.memberUnavailable = true;
                 } finally {
                     if (Number(this.previewData.id) === assetId) this.memberPending = false;
                 }
@@ -318,7 +334,7 @@
                 this.rememberStackCover();
                 this.isOpen = true;
                 this.syncPreviewHistory(true);
-                this.loadInfoPanel();
+                if ((this.previewData.extension || '').toLowerCase() !== 'pdf' && ! this.previewData.adobe?.pdf) this.loadInfoPanel();
                 document.body.style.overflow = 'hidden';
                 this.$nextTick(() => {
                     if (!this.isOpen) return;
@@ -598,6 +614,7 @@
                 // no asset, and replacing previewData from it would blank every
                 // field the card and its info popover show.
                 if (! data?.asset?.id) return;
+                if (Number(data.asset.id) !== Number(this.previewData?.id)) window._damFileLists?.clear();
 
                 this.closePreview();
                 this.isInfoOpen = false;
@@ -755,6 +772,8 @@
         },
 
         beforeUnmount() {
+            this._memberDisposed = true;
+            window._damFileLists?.clear();
             this.$emitter.off('dam:stack-default-changed', this.refreshStackDefault);
             this.resetTextPreview();
             clearTimeout(this.panoramaPollTimer);

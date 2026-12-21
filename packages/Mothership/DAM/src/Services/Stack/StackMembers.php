@@ -26,6 +26,23 @@ use Mothership\DAM\Models\Attachment;
  */
 class StackMembers
 {
+    /** Count eligible members without hydrating every file and attachment. */
+    public function countForAsset(Asset $asset): int
+    {
+        return $asset->isMerged() ? 0 : $this->memberQuery($asset)->whereHas('fileObject')->count();
+    }
+
+    /** ID order is for cursor consumers only; cover-first consumers keep forAsset(). */
+    public function pageById(Asset $asset, int $afterId, int $limit): Collection
+    {
+        if ($asset->isMerged()) {
+            return new Collection;
+        }
+
+        return $this->memberQuery($asset)->whereHas('fileObject')
+            ->where('id', '>', $afterId)->orderBy('id')->limit($limit)->get();
+    }
+
     /** @return Collection<int, AssetFile> */
     public function forAsset(Asset $asset): Collection
     {

@@ -82,12 +82,15 @@ class FileController
      */
     protected function assertPathAllowed(string $path): ?Asset
     {
+        // Resolve the locator independently of the outer asset. Correlated EXISTS made
+        // PostgreSQL compile and scan a large plan for every thumbnail. Keep all owners
+        // (including historical files) in the same statement for the access checks below.
         $assets = Asset::query()
             ->where(function ($query) use ($path): void {
                 $query->where('path', $path)
-                    ->orWhereHas('files.fileObject', function ($query) use ($path): void {
-                        $query->where('path', $path);
-                    });
+                    ->orWhereIn('id', AssetFile::query()
+                        ->select('dam_asset_id')
+                        ->whereIn('file_object_id', FileObject::query()->select('id')->where('path', $path)));
             })
             ->get();
 

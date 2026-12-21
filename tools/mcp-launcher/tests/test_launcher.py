@@ -273,6 +273,19 @@ class CallTest(LauncherCase):
         self.assertTrue(self.wait_until(lambda: any(e["event"] == "tool.call" and e["ctx"]["cancelled"] for e in self.logged())))
         self.assertTrue(session.replies.empty())
 
+    def test_queue_delay_is_separate_from_service_time(self):
+        session = self.session(MOTHERSHIP_MCP_LAUNCHER_LOG="1")
+        first = session.start("tools/call", {"name": "library_search", "arguments": {"query": "sleep:0.5"}})
+        self.assertTrue(self.wait_until(lambda: self.site.tool_calls("search")))
+        second = session.start("tools/call", {"name": "library_list_folders", "arguments": {}})
+        session.wait(first)
+        session.wait(second)
+        events = self.logged()
+        service = next(e["ctx"] for e in events if e["event"] == "tool.call" and e["ctx"]["tool"] == "library_list_folders")
+        waiting = next(e["ctx"] for e in events if e["event"] == "tool.queue" and e["ctx"]["operation"] == service["operation"])
+        self.assertGreater(waiting["seconds"], 0.2)
+        self.assertLess(service["seconds"], waiting["seconds"])
+
     def test_gives_up_after_three_tries_with_the_cause(self):
         self.site.script("search", *[(504, b"<html>Gateway timeout</html>", {"Retry-After": "0"})] * 3)
         result = self.session().call("library_search", {})
