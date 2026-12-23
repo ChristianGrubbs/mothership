@@ -60,3 +60,23 @@ it('ignores the original, proxies, thumbnails, old versions and the asset\'s own
 
     expect(($this->versionsOf)($asset))->toBe([]);
 });
+
+it('keeps format badges per card when two attachments share the same bytes', function () {
+    $first = ($this->makeAsset)('first.png', 'png');
+    $second = ($this->makeAsset)('second.png', 'png');
+    $blob = FileObject::factory()->create(['mime_type' => 'application/zip']);
+    foreach ([[$first, 'project.designcraft'], [$second, 'Rev 2.0']] as [$asset, $label]) {
+        AssetFile::factory()->create([
+            'dam_asset_id'   => $asset->id,
+            'role'           => 'source',
+            'label'          => $label,
+            'file_object_id' => $blob->id,
+        ]);
+    }
+
+    $rows = collect($this->getJson('/admin/dam/explorer/data?directory_id='.$this->folder->id)
+        ->assertOk()->json('assets'))->keyBy('id');
+
+    expect($rows[$first->id]['versions'])->toBe([['kind' => 'type', 'label' => 'DESIGNCRAFT']])
+        ->and($rows[$second->id]['versions'])->toBe([['kind' => 'type', 'label' => 'ZIP']]);
+});
