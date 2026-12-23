@@ -14,18 +14,29 @@ class LargeRasterPreviewService
 {
     private const DEFAULT_PIXEL_THRESHOLD = 32_000_000;
 
+    private const MAX_GD_SOURCE_BYTES = 64 * 1024 * 1024;
+
     private const OUTPUT_SUFFIX_BY_MIME = [
         'image/jpeg' => 'jpg',
         'image/png'  => 'png',
         'image/webp' => 'webp',
     ];
 
-    private const SOURCE_MIMES = ['image/jpeg', 'image/png', 'image/tiff'];
+    private const SOURCE_MIMES = ['image/jpeg', 'image/png', 'image/tiff', 'image/gif', 'image/webp'];
 
     /** The pixel count from which a raster is libvips's, not GD's (`mothership.large_raster_preview_pixels`). */
     public static function pixelThreshold(): int
     {
         return max(1, (int) config('mothership.large_raster_preview_pixels', self::DEFAULT_PIXEL_THRESHOLD));
+    }
+
+    /** Bound both the compressed input and the decoded bitmap before entering GD. */
+    public static function exceedsGdBudget(string $path, array|false $info): bool
+    {
+        $bytes = @filesize($path);
+
+        return $bytes === false || $bytes > self::MAX_GD_SOURCE_BYTES
+            || ($info[0] ?? 0) * ($info[1] ?? 0) >= self::pixelThreshold();
     }
 
     /**
@@ -80,6 +91,10 @@ class LargeRasterPreviewService
             // destination keeps the source format so path and content stay coherent.
             $isTiff = $sourceMime === 'image/tiff';
             $outputAsWebp = str_ends_with(strtolower($destinationPath), '.webp');
+            $isGif = $sourceMime === 'image/gif';
+            if ($isGif && ! $outputAsWebp) {
+                return false;
+            }
             if ($isTiff && ! $outputAsWebp) {
                 throw new RuntimeException('A TIFF derivative must have a WebP destination.');
             }
@@ -88,13 +103,13 @@ class LargeRasterPreviewService
 
             $sourceWidth = $sourceInfo[0] ?? null;
             $sourceHeight = $sourceInfo[1] ?? null;
-            if (! $isTiff && $sourceWidth * $sourceHeight < self::pixelThreshold()) {
+            if (! $isTiff && ! self::exceedsGdBudget(path: $inputPath, info: $sourceInfo)) {
                 return false;
             }
 
             $outputPath = $this->temporaryOutputPath($suffix);
             $command = [
-                'vips', 'thumbnail', $isTiff ? $inputPath.'[page=0,n=1]' : $inputPath,
+                'vips', 'thumbnail', ($isTiff || $isGif) ? $inputPath.'[page=0,n=1]' : $inputPath,
                 $isTiff ? $outputPath.'[strip]' : $outputPath, (string) $maxSize,
                 '--height', (string) $maxSize,
                 '--size', 'down',

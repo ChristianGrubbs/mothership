@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Mothership\DAM\AiIndex;
 
+use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -116,6 +117,14 @@ final class AiEligibility
     /** A derivative this large is not one of ours (they are made at 1920 px at most): it is never read into memory. */
     public const MAX_PICTURE_BYTES = 25_000_000;
 
+    /** Size already checks existence on S3. Keep the result for the decoded-picture cache key. */
+    public static function pictureSize(Filesystem $disk, string $path): ?int
+    {
+        $size = ContentStore::sizeIfPresent(disk: $disk, path: $path);
+
+        return $size > 0 && $size <= self::MAX_PICTURE_BYTES ? $size : null;
+    }
+
     /**
      * The stored picture a sampler may read (rule 2), as an asset-disk path, or null. It exists, is within the byte cap
      * and decodes. A decoded verdict is kept for a day per version of that file (its content sha, path, size and time),
@@ -128,11 +137,12 @@ final class AiEligibility
         $disk = Storage::disk(Directory::getAssetDisk());
 
         foreach (self::candidates($asset, $sha256) as $path) {
-            if (! $disk->exists($path) || $disk->size($path) > self::MAX_PICTURE_BYTES) {
+            $size = self::pictureSize($disk, $path);
+            if ($size === null) {
                 continue;
             }
 
-            $verdict = 'dam.ai-eligibility.decodes.'.$sha256.'.'.md5($path.'|'.$disk->size($path).'|'.$disk->lastModified($path));
+            $verdict = 'dam.ai-eligibility.decodes.'.$sha256.'.'.md5($path.'|'.$size.'|'.$disk->lastModified($path));
 
             if (Cache::get($verdict) === true) {
                 return $path;

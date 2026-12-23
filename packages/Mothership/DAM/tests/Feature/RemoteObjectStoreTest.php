@@ -1,6 +1,10 @@
 <?php
 
+use Aws\CommandInterface;
+use Aws\Result;
+use GuzzleHttp\Promise\Create;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Mothership\DAM\Models\Directory;
 use Mothership\DAM\Services\ContentStore;
 use Mothership\DAM\Tests\Support\RemoteDiskFake;
@@ -39,6 +43,42 @@ it('reports the object store as remote and the private disk as local', function 
 
     expect($this->store->isLocal('s3'))->toBeFalse()
         ->and($this->store->isLocal('private'))->toBeTrue();
+});
+
+it('limits home-store multipart writes to one outstanding part and verifies the final size', function () {
+    config(['dam.asset_disk_lan_endpoint' => 'http://storage.test']);
+    $size = 33 * 1024 * 1024;
+    $stream = fopen($this->local, 'wb');
+    ftruncate($stream, $size);
+    fclose($stream);
+    $parts = [];
+    $pending = $peak = 0;
+    $complete = false;
+    $handler = function (CommandInterface $command) use (&$parts, &$pending, &$peak, &$complete, $size) {
+        if ($command->getName() === 'UploadPart') {
+            $parts[] = $command['Body']->getSize();
+            $peak = max($peak, ++$pending);
+
+            return Create::promiseFor(new Result(['ETag' => 'part-'.$command['PartNumber']]))->then(function ($result) use (&$pending) {
+                $pending--;
+
+                return $result;
+            });
+        }
+        if ($command->getName() === 'CompleteMultipartUpload') {
+            $complete = true;
+        }
+
+        return Create::promiseFor(new Result(['UploadId' => 'upload', 'ContentLength' => $complete ? $size : 0]));
+    };
+    Storage::set('s3', Storage::build([
+        'driver' => 's3', 'region' => 'us-east-1', 'bucket' => 'upload-test', 'endpoint' => 'https://storage.test',
+        'key'    => Str::random(), 'secret' => Str::random(), 'handler' => $handler, 'throw' => true,
+    ]));
+    $object = $this->store->putLocal(disk: 's3', localPath: $this->local, extension: 'bin');
+    expect($object->size)->toBe($size)
+        ->and($parts)->toBe([16 * 1024 * 1024, 16 * 1024 * 1024, 1024 * 1024])
+        ->and($peak)->toBe(1);
 });
 
 it('writes a local file straight to its blob key, with no temp key and no server-side copy', function () {

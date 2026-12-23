@@ -416,7 +416,8 @@ it('never reads an original over the byte cap, or in a format GD cannot decode, 
     expect($hashes->ensure($photo, force: true))->toBe(PerceptualHashes::STATUS_HASHED)->and($thumbnail($photo))->toBeTrue();
 
     // A PSD stored as image/vnd.adobe.photoshop (as 3865 was) is named by its header and never read, whatever its size.
-    $psd = '8BPS'.pack('nx6nNNnn', 1, 3, 64, 64, 8, 3).str_repeat("\0", 64);
+    // Exceed the raster threshold too. The unsupported format must stay a settled skip.
+    $psd = '8BPS'.pack('nx6nNNnn', 1, 3, 8000, 8000, 8, 3).str_repeat("\0", 64);
     $layers = Asset::query()->findOrFail(simUpload($this, $this->folder, 'layers.psd', $psd)->assertCreated()->json('files.0.id'));
     app(ContentStore::class)->current($layers)->forceFill(['mime_type' => 'image/vnd.adobe.photoshop'])->save();
 

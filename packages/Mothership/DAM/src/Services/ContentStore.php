@@ -2,6 +2,7 @@
 
 namespace Mothership\DAM\Services;
 
+use Aws\S3\Exception\S3Exception;
 use Closure;
 use GuzzleHttp\Psr7\Utils;
 use Illuminate\Contracts\Filesystem\Filesystem;
@@ -431,6 +432,21 @@ class ContentStore
         ));
     }
 
+    /** One HEAD for an S3 key. Never report a transient storage failure as a missing file. */
+    public static function sizeIfPresent(Filesystem $disk, string $path): ?int
+    {
+        try {
+            return $disk->size($path);
+        } catch (UnableToRetrieveMetadata $error) {
+            $cause = $error->getPrevious();
+            if ($cause instanceof S3Exception ? $cause->getStatusCode() === 404 : ($cause === null && ! $disk->exists($path))) {
+                return null;
+            }
+
+            throw $error;
+        }
+    }
+
     /** Whether `$object` names an intact blob: a content-addressed locator holding exactly `$object->size` bytes. */
     public function holdsBlob(FileObject $object, ?PreviewBlobSizes $preview = null): bool
     {
@@ -440,7 +456,11 @@ class ContentStore
 
         // On S3, size() already issues HeadObject. Compare the observed length to each
         // record separately, even when two attachments point to the same valid key.
-        if ($preview !== null && $object->disk === Directory::ASSETS_DISK_AWS) {
+        if ($object->disk === Directory::ASSETS_DISK_AWS) {
+            if ($preview === null) {
+                return self::sizeIfPresent(disk: Storage::disk($object->disk), path: (string) $object->path) === (int) $object->size;
+            }
+
             return $preview->forPath(
                 path: (string) $object->path,
                 read: fn () => $this->diskSizeOrNull(disk: $object->disk, path: (string) $object->path),
@@ -748,7 +768,7 @@ class ContentStore
      *
      * @throws NotFoundHttpException when the file is not on the disk
      */
-    public function deliverStoredFile(string $disk, string $path, ?string $mimeType = null): Response
+    public function deliverStoredFile(string $disk, string $path, ?string $mimeType = null, bool $knownPresent = false): Response
     {
         $storage = Storage::disk($disk);
 
@@ -756,7 +776,8 @@ class ContentStore
             return redirect()->away($this->storedFileUrl(storage: $storage, path: $path));
         }
 
-        if (! $storage->exists($path)) {
+        // A caller which just checked this exact key can reuse that HEAD for this response.
+        if (! $knownPresent && ! $storage->exists($path)) {
             abort(404);
         }
 

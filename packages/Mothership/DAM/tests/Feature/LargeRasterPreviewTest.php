@@ -75,7 +75,15 @@ it('uses libvips before GD for oversized thumbnail and preview requests', functi
     config(['mothership.large_raster_preview_pixels' => 1]);
     $disk = Directory::getAssetDisk();
     $path = 'assets/Root/oversized.'.$extension;
-    $source = largeRasterFixture($extension);
+    if ($extension === 'gif') {
+        $palette = imagecreate(800, 600);
+        imagecolorallocate($palette, 20, 80, 140);
+        ob_start();
+        imagegif($palette);
+        $source = ob_get_clean();
+    } else {
+        $source = largeRasterFixture($extension);
+    }
     Storage::disk($disk)->put($path, $source);
     $sha = app(ContentStore::class)->current(registerServedAssetPath($path))->sha256;
 
@@ -122,10 +130,11 @@ it('uses libvips before GD for oversized thumbnail and preview requests', functi
         imagedestroy($decoded);
     }
 
-    Process::assertRan(function ($process) use ($size) {
+    Process::assertRan(function ($process) use ($size, $extension) {
         $command = $process->command;
 
         return $command[0] === 'vips'
+            && ($extension !== 'gif' || str_ends_with($command[2], '[page=0,n=1]'))
             && $command[1] === 'thumbnail'
             && $command[4] === (string) $size
             && in_array('--size', $command, true)
@@ -135,6 +144,7 @@ it('uses libvips before GD for oversized thumbnail and preview requests', functi
     });
 })->with([
     'PNG thumbnail with alpha'               => ['png', 'image/png', 'thumbnail', 300],
+    'GIF palette first frame'                => ['gif', 'image/gif', 'thumbnail', 300],
     'JPEG preview with autorotation enabled' => ['jpg', 'image/jpeg', 'preview', 192],
 ]);
 

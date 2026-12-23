@@ -711,6 +711,7 @@ class FileController
                     sourceExtension: $extension,
                     maxSize: 300,
                     version: $version,
+                    cached: $existed,
                 );
 
                 // The grid thumbnail of an image format the AI cannot open itself (HEIC, TIFF ...) is the picture it
@@ -739,15 +740,15 @@ class FileController
      * A cached thumbnail or preview of an image blob, generated on first request: libvips for an oversized
      * raster, GD otherwise. Keyed by the blob's sha, so it survives moves and is shared by copies.
      */
-    private function imageDerivative(FileObject $object, string $destination, string $sourceExtension, int $maxSize, ?string $version = null)
+    private function imageDerivative(FileObject $object, string $destination, string $sourceExtension, int $maxSize, ?string $version = null, ?bool $cached = null)
     {
         $disk = Directory::getAssetDisk();
         // The destination names the format (a GIF's grid thumbnail is a WebP still), so it, not the source, picks the encoder.
         $format = DerivativeImages::formatOf($destination);
         $mimeType = DerivativeImages::contentType($format);
 
-        if (Storage::disk($disk)->exists($destination)) {
-            return $this->getFileResponse($destination, $disk, $mimeType, version: $version);
+        if ($cached ?? Storage::disk($disk)->exists($destination)) {
+            return $this->getFileResponse(path: $destination, disk: $disk, mimeType: $mimeType, version: $version, knownPresent: true);
         }
 
         // One staging (a symlink on a local disk, one download otherwise) feeds libvips or GD.
@@ -774,12 +775,12 @@ class FileController
                 return $this->getFileResponse($destination, $disk, $mimeType, version: $version);
             }
 
-            $bytes = file_get_contents($local->path);
+            // Decode from the staged path. Keeping the encoded file in PHP as well as
+            // GD's palette and true-colour buffers can exhaust a worker before resize.
+            $imageData = DerivativeImages::encodeFor($this->resizeImage(path: $local->path, edge: $maxSize), $format);
         } finally {
             $local->release();
         }
-
-        $imageData = DerivativeImages::encodeFor($this->resizeImage($bytes, $maxSize), $format);
 
         Storage::disk($disk)->put($destination, $imageData);
 
@@ -969,12 +970,12 @@ class FileController
      * Serve a derivative, custom thumbnail, cover or DNG preview: files the app writes itself, which are
      * not FileObjects. Originals and attachments go through ContentStore::deliver().
      */
-    private function getFileResponse($path, ?string $disk = null, ?string $mimeType = null, ?string $version = null)
+    private function getFileResponse($path, ?string $disk = null, ?string $mimeType = null, ?string $version = null, bool $knownPresent = false)
     {
         $disk ??= Directory::getAssetDisk();
 
         if ($disk === Directory::ASSETS_DISK_AWS) {
-            $response = $this->contentStore()->deliverStoredFile(disk: $disk, path: $path, mimeType: $mimeType);
+            $response = $this->contentStore()->deliverStoredFile(disk: $disk, path: $path, mimeType: $mimeType, knownPresent: $knownPresent);
 
             if ($response->isRedirection()) {
                 return $response;
@@ -1005,13 +1006,17 @@ class FileController
         return $this->applyAssetCache(response()->file($absolutePath, $headers), $version);
     }
 
-    private function resizeImage($file, $width)
+    private function resizeImage(string $path, int $edge)
     {
+        if (LargeRasterPreviewService::exceedsGdBudget(path: $path, info: @getimagesize($path))) {
+            throw new \RuntimeException('Raster exceeds the in-process decoder budget.');
+        }
+
         // First frame only: production's bundled GD counts every decoded frame against PHP's memory_limit, so an 8 MB,
         // 99-frame GIF needed more than the 512 MB worker (2026-12-15). Animation is served as stored, never re-encoded.
         $manager = new ImageManager(new Driver, decodeAnimation: false);
 
-        return $manager->decode($file)->scale(width: $width);
+        return $manager->decodePath($path)->scale(width: $edge, height: $edge);
     }
 
     public function preview()
