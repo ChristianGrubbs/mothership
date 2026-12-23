@@ -1,5 +1,6 @@
 <?php
 
+use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Auth;
@@ -26,7 +27,7 @@ function servedPrivateAsset(string $path, string $bytes): string
 
 /**
  * An asset whose original blob lives on a mocked S3 disk with a cached thumbnail; the blob answers the
- * cheap stat a read makes (exists + size), the thumbnail its visibility.
+ * size check a read makes, the thumbnail its visibility.
  */
 function mockedS3ThumbnailDisk(string $path): MockInterface
 {
@@ -37,8 +38,7 @@ function mockedS3ThumbnailDisk(string $path): MockInterface
     AssetFile::factory()->create(['dam_asset_id' => $asset->id, 'file_object_id' => $object->id, 'role' => AssetFile::ROLE_ORIGINAL]);
 
     $thumbnail = DerivativeImages::thumbnail($sha, 'jpg');
-    $disk = Mockery::mock();
-    $disk->shouldReceive('exists')->with($object->path)->andReturn(true);
+    $disk = Mockery::mock(Filesystem::class);
     $disk->shouldReceive('size')->with($object->path)->andReturn(strlen($bytes));
     $disk->shouldReceive('exists')->with($thumbnail)->andReturn(true);
 
@@ -167,8 +167,7 @@ function mockedS3VideoPoster(string $path): array
     AssetFile::factory()->create(['dam_asset_id' => $asset->id, 'file_object_id' => $object->id, 'role' => AssetFile::ROLE_ORIGINAL]);
 
     $poster = DerivativeImages::poster($sha);
-    $disk = Mockery::mock();
-    $disk->shouldReceive('exists')->with($object->path)->andReturn(true);
+    $disk = Mockery::mock(Filesystem::class);
     $disk->shouldReceive('size')->with($object->path)->andReturn(strlen($bytes));
     $disk->shouldReceive('exists')->with($poster)->andReturn(true);
 
