@@ -250,17 +250,17 @@ class AssetFile extends Model implements AssetFileContract
             }
         }
 
-        $mime = $this->fileObject?->mime_type;
+        return self::extensionFromMime(mime: $this->fileObject?->mime_type);
+    }
 
-        if (is_string($mime) && $mime !== '' && $mime !== 'application/octet-stream') {
-            $extension = MimeTypes::getDefault()->getExtensions($mime)[0] ?? null;
-
-            if ($extension !== null) {
-                return $extension;
-            }
+    /** Last resort when the attachment has no explicit suffix. */
+    public static function extensionFromMime(?string $mime): string
+    {
+        if ($mime === null || $mime === '' || $mime === 'application/octet-stream') {
+            return '';
         }
 
-        return '';
+        return MimeTypes::getDefault()->getExtensions($mime)[0] ?? '';
     }
 
     private function labelExtension(): ?string

@@ -38,11 +38,14 @@ class AvailableVersions
             return [];
         }
 
+        // A page can contain thousands of attachments. Read just the badge inputs
+        // without hydrating two models per file. A label alone can supply the type.
         $files = AssetFile::query()
-            ->with('fileObject:id,mime_type')
-            ->whereIn('dam_asset_id', array_keys($extensionsById))
-            ->whereNotIn('role', self::IGNORED_ROLES)
-            ->get(['id', 'dam_asset_id', 'file_object_id', 'role', 'label']);
+            ->leftJoin('dam_file_objects', 'dam_file_objects.id', '=', 'dam_asset_files.file_object_id')
+            ->whereIn('dam_asset_files.dam_asset_id', array_keys($extensionsById))
+            ->whereNotIn('dam_asset_files.role', self::IGNORED_ROLES)
+            ->toBase()
+            ->get(['dam_asset_files.dam_asset_id', 'dam_asset_files.role', 'dam_asset_files.label', 'dam_file_objects.mime_type']);
 
         $chips = [];
 
@@ -59,7 +62,9 @@ class AvailableVersions
                     continue;
                 }
 
-                $extension = $this->normalize($file->extension());
+                // Only originals and versions use the asset extension, and both are excluded above.
+                $extension = $this->normalize(AssetFile::extensionFromLabel(label: $file->label)
+                    ?? AssetFile::extensionFromMime(mime: $file->mime_type));
 
                 if ($extension === 'svg') {
                     $svg = true;

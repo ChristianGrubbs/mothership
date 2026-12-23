@@ -1383,10 +1383,10 @@ class AssetController extends Controller
             ? $showDirectory->ancestorsAndSelfAndDefaultOrder($showDirectory->id)
             : collect();
 
-        // The grid uses its own result position. Keep fallback links and leave the
-        // full Details metadata to the independently authorized Info panel.
+        // A grid that found the asset in its own result order already has both
+        // neighbours. Bare-id callers and full Details still need the server order.
         $modal = $request->boolean('modal');
-        $neighbours = $this->assetNeighbours->forAsset(
+        $neighbours = $modal && $request->boolean('client_order') ? null : $this->assetNeighbours->forAsset(
             asset: $asset, directoryParam: $this->directoryParam($request), includeCounts: ! $modal,
         );
         // Counted once; the delete confirm and the strip both read it.
@@ -1421,8 +1421,8 @@ class AssetController extends Controller
             'downloadCompressedUrl' => route('admin.dam.assets.download_compressed', $id),
             // P6 D26: offered only while a published proxy is what plays (playbackSource() picks it first).
             'webMp4Url'             => ($playbackSource['is_proxy'] ?? false) ? route('admin.dam.assets.download', ['id' => $id, 'variant' => VideoProxyStatus::WEB_MP4_VARIANT]) : null,
-            'previousAssetId'       => $neighbours['previousId'],
-            'nextAssetId'           => $neighbours['nextId'],
+            'previousAssetId'       => $neighbours['previousId'] ?? null,
+            'nextAssetId'           => $neighbours['nextId'] ?? null,
             'editUrl'               => route('admin.dam.assets.edit', $id),
             // How many files the entry holds as a stack, counted like the Library card's badge: the strip and its no-access note need it.
             'attachmentCount'       => $stackFileCount,

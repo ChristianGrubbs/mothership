@@ -33,6 +33,15 @@ it('orders directory neighbours newest-first, matching the Library default sort'
         ->assertJsonPath('assetPosition', 2)
         ->assertJsonPath('assetTotal', 3);
 
+    $url = route('admin.dam.assets.show', $middle->id).'?directory_id='.$directory->id;
+    $this->getJson($url.'&modal=1&client_order=1')->assertOk()
+        ->assertJsonStructure(['previousAssetId', 'nextAssetId'])
+        ->assertJsonPath('previousAssetId', null)->assertJsonPath('nextAssetId', null);
+    foreach (['&modal=1', '&client_order=1'] as $suffix) {
+        $this->getJson($url.$suffix)->assertOk()
+            ->assertJsonPath('previousAssetId', $newer->id)->assertJsonPath('nextAssetId', $older->id);
+    }
+
     // The oldest asset is the last in the newest-first order: no next, previous is the middle one.
     $lastResponse = $this->getJson(route('admin.dam.assets.show', $older->id).'?directory_id='.$directory->id);
     $lastResponse->assertOk()

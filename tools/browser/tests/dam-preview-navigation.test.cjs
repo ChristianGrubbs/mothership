@@ -246,6 +246,23 @@ function loadCallerMethods(relativeViewPath) {
     return withSiblingMethods(definition.methods);
 }
 
+test('only skips server neighbours for a target in the visible page order', () => {
+    const definition = previewModalDefinition();
+    const requests = [];
+    const state = previewModalState(definition, {$axios: {get(url, {params}) {
+        requests.push({...params});
+        return new Promise(() => {});
+    }}});
+    state.openById(20, [10, '20', 30]);
+    state.openById(30);
+    state.openById(40, [10, 20, 30]);
+    state.openById(20, []);
+    assert.deepEqual(requests, [
+        {modal: 1, client_order: 1}, {modal: 1, client_order: 1},
+        {modal: 1}, {modal: 1},
+    ]);
+});
+
 function fakeAxios(calls, resolvers) {
     return {
         get(url) {
