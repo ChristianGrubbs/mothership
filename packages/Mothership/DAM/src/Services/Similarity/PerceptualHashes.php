@@ -277,13 +277,14 @@ class PerceptualHashes
                 return [null, $reason];
             }
 
-            $bytes = (string) file_get_contents($local->path);
+            // Match the grid's first-frame recipe and bound both axes on tall images.
+            $image = (new ImageManager(new Driver, decodeAnimation: false))->decodePath($local->path)
+                ->scale(width: self::THUMBNAIL_EDGE, height: self::THUMBNAIL_EDGE);
         } finally {
             $local->release();
         }
 
         // The grid thumbnail is a still (first frame); its destination names its format (DerivativeImages::thumbnail()).
-        $image = (new ImageManager(new Driver, decodeAnimation: false))->decode($bytes)->scale(width: self::THUMBNAIL_EDGE);
         $encoded = DerivativeImages::encodeFor($image, DerivativeImages::formatOf($destination));
         $storage->put($destination, $encoded);
 

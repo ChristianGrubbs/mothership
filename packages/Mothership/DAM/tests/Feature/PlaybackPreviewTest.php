@@ -2,12 +2,17 @@
 
 use Aws\CommandInterface;
 use Aws\Result;
+use Aws\S3\Exception\S3Exception;
 use GuzzleHttp\Promise\Create;
+use GuzzleHttp\Psr7\Response;
 use GuzzleHttp\Psr7\Utils;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use League\Flysystem\UnableToRetrieveMetadata;
+use Mothership\DAM\AiIndex\AiEligibility;
+use Mothership\DAM\AiIndex\MediaSampler;
 use Mothership\DAM\Jobs\GenerateVideoThumbnail;
 use Mothership\DAM\Models\Asset;
 use Mothership\DAM\Models\AssetFile;
@@ -47,6 +52,72 @@ function previewS3Disk(Closure $handler): void
         'use_path_style_endpoint' => true, 'handler' => $handler,
     ]));
 }
+
+it('checks the original and cached thumbnail once each before handing off to nginx', function () {
+    config(['dam.content_store.remote_accel_prefix' => '/__dam_remote']);
+    $asset = Asset::factory()->create([
+        'file_name' => 'tile.png', 'path' => 'assets/Root/tile.png',
+        'file_type' => 'image', 'extension' => 'png', 'mime_type' => 'image/png',
+    ]);
+    putAssetContent($asset, 'tile-original');
+    $object = app(ContentStore::class)->current($asset);
+    $object->forceFill(['disk' => Directory::ASSETS_DISK_AWS])->save();
+    $tile = DerivativeImages::thumbnail($object->sha256, 'png');
+    $calls = [];
+    previewS3Disk(function (CommandInterface $command) use (&$calls, $object) {
+        $calls[] = [$command->getName(), $command['Key']];
+
+        return Create::promiseFor(new Result(['ContentLength' => (int) $object->size]));
+    });
+    $response = $this->get(route('admin.dam.file.thumbnail', ['path' => urlencode($asset->path)]))->assertOk();
+    expect($response->headers->get('X-Accel-Redirect'))->toContain('/library/'.$tile.'?')
+        ->and($calls)->toBe([['HeadObject', 'library/'.$object->path], ['HeadObject', 'library/'.$tile]]);
+});
+
+it('distinguishes missing originals and AI pictures from a temporarily unavailable store', function () {
+    $asset = Asset::factory()->create(['file_name' => 'check.png', 'path' => 'assets/Root/check.png']);
+    putAssetContent($asset, 'image');
+    $store = app(ContentStore::class);
+    $object = $store->current($asset);
+    $object->forceFill(['disk' => Directory::ASSETS_DISK_AWS])->save();
+    $status = 404;
+    previewS3Disk(function (CommandInterface $command) use (&$status) {
+        return Create::rejectionFor(new S3Exception('Cannot fetch picture', $command, [
+            'response' => new Response($status),
+        ]));
+    });
+    $disk = Storage::disk('s3');
+    expect(AiEligibility::pictureSize($disk, 'preview.webp'))->toBeNull();
+    expect($store->holdsBlob($object))->toBeFalse();
+    $status = 503;
+    expect(fn () => AiEligibility::pictureSize($disk, 'preview.webp'))->toThrow(UnableToRetrieveMetadata::class);
+    expect(fn () => $store->ensureAvailable($object))->toThrow(UnableToRetrieveMetadata::class);
+});
+
+it('checks a remote archive for indexing without downloading it when no original frames are sampled', function () {
+    $asset = Asset::factory()->create([
+        'file_name' => 'source.zip', 'path' => 'assets/Root/source.zip',
+        'file_type' => 'document', 'extension' => 'zip', 'mime_type' => 'application/zip',
+    ]);
+    putAssetContent($asset, 'archive');
+    $object = app(ContentStore::class)->current($asset);
+    $object->forceFill(['disk' => Directory::ASSETS_DISK_AWS])->save();
+    $calls = [];
+    $size = (int) $object->size;
+    previewS3Disk(function (CommandInterface $command) use (&$calls, &$size) {
+        $calls[] = [$command->getName(), $command['Key']];
+
+        return Create::promiseFor(new Result(['ContentLength' => $size]));
+    });
+    $sample = app(MediaSampler::class)->sample($asset);
+    expect($sample->images)->toBe([])
+        ->and($sample->sha256)->toBe($object->sha256)
+        ->and($sample->transient)->toBeNull()
+        ->and($calls)->toBe([['HeadObject', 'library/'.$object->path]]);
+
+    $size--;
+    expect(app(MediaSampler::class)->sample($asset)->transient)->toBe('sampling_error');
+});
 
 it('checks the remote original once per image preview and detects truncation on reopen', function () {
     $asset = Asset::factory()->create([

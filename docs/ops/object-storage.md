@@ -39,7 +39,9 @@ AWS_SECRET_ACCESS_KEY=<from the Keychain>
   never commit them. Give the app a key limited to its buckets, without the right to create buckets.
 - **Request size behind Cloudflare.** Cloudflare's Free plan refuses a request body over 100 MB. The S3 SDK
   sends anything over 16 MiB as a multipart upload in parts well under that, so large assets still upload; a
-  single PUT over 100 MB from another client would fail.
+  single PUT over 100 MB from another client would fail. With `AWS_LAN_ENDPOINT` configured, content-addressed
+  writes use one in-flight part per file and 16 MiB parts (larger if needed for the 10,000-part limit).
+  The store shares its disk between data and metadata. Fewer concurrent writes leave room for preview reads.
 - **No edge caching.** Turn off Cloudflare caching for the storage hostname, so HEAD size checks and reads
   always reach the store.
 - **Incomplete multipart uploads.** An interrupted large upload leaves hidden parts that use space and that

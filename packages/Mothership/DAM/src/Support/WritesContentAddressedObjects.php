@@ -5,6 +5,7 @@ namespace Mothership\DAM\Support;
 use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Support\Facades\Storage;
 use League\Flysystem\Local\LocalFilesystemAdapter;
+use Mothership\DAM\Models\Directory;
 use RuntimeException;
 use Throwable;
 
@@ -105,7 +106,13 @@ trait WritesContentAddressedObjects
     private function putObjectDirectly(string $disk, string $objectPath, $stream, int $size): void
     {
         try {
-            if (! Storage::disk($disk)->writeStream($objectPath, $stream)) {
+            // The home store shares one spindle between metadata and blocks. The SDK's
+            // three concurrent 5 MiB parts per writer compete with interactive reads.
+            // Keep retries per part and stay below the tunnel's request size limit.
+            $options = $disk === Directory::ASSETS_DISK_AWS && filled(config('dam.asset_disk_lan_endpoint'))
+                ? ['concurrency' => 1, 'part_size' => max(16 * 1024 * 1024, (int) ceil($size / 10000))]
+                : [];
+            if (! Storage::disk($disk)->writeStream($objectPath, $stream, $options)) {
                 throw new RuntimeException('object_write_failed');
             }
         } finally {

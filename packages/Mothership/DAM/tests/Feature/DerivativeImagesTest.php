@@ -213,6 +213,18 @@ it('generates WebP thumbnails and previews at the sha-keyed path', function (str
     'JPEG thumbnail' => ['thumbnail', 'jpg'],
 ]);
 
+it('bounds the long edge of a narrow palette thumbnail', function () {
+    $strip = imagecreate(4, 1024);
+    imagecolorallocate($strip, 32, 64, 128);
+    ob_start();
+    imagepng($strip);
+    [$asset, $sha] = derivativeAsset('assets/Root/strip.png', ob_get_clean());
+    request()->merge(['path' => $asset->path]);
+    (new FileController)->thumbnail();
+    $bytes = Storage::disk(Directory::getAssetDisk())->get(DerivativeImages::thumbnail($sha, 'png'));
+    expect(array_slice(getimagesizefromstring($bytes), 0, 2))->toBe([1, 300]);
+});
+
 // A GIF's grid thumbnail is a WebP still (the next test).
 it('keeps already-WebP sources in their own format', function (string $format, string $mime) {
     $storage = Storage::disk(Directory::getAssetDisk());

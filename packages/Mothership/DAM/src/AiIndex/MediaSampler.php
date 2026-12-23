@@ -39,7 +39,7 @@ class MediaSampler
         };
         $disk = Storage::disk(Directory::getAssetDisk());
         foreach ($paths as $path) {
-            if (is_string($path) && $disk->exists($path) && $disk->size($path) > 0 && $disk->size($path) <= AiEligibility::MAX_PICTURE_BYTES) {
+            if (is_string($path) && AiEligibility::pictureSize($disk, $path) !== null) {
                 return $path;
             }
         }
@@ -133,13 +133,20 @@ class MediaSampler
         $local = null;
 
         try {
+            // A poster-only sample must still detect a missing original, but
+            // staging that original can download an entire archive to read no bytes.
+            if (! AiEligibility::sampledDirectly($asset)) {
+                $store->ensureAvailable($object);
+
+                return new MediaSample(images: $this->storedPicture($asset, $object->sha256), pages: [], kind: $type ?: $extension, sha256: $object->sha256);
+            }
+
             $local = $store->localPath($object, $extension ?: null);
 
             return match (true) {
                 in_array($extension, AiEligibility::RASTER, true)  => new MediaSample(images: $this->rasterFrames($local->path) ?: $this->storedPicture($asset, $object->sha256), pages: [], kind: 'image', sha256: $object->sha256),
                 $type === 'video'                                  => new MediaSample(images: $this->videoFrames($local->path), pages: [], kind: 'video', sha256: $object->sha256),
                 $extension === 'pdf'                               => new MediaSample(images: $this->pdfFirstPage($local->path), pages: $this->pdfPages($local->path), kind: 'pdf', sha256: $object->sha256),
-                default                                            => new MediaSample(images: $this->storedPicture($asset, $object->sha256), pages: [], kind: $type ?: $extension, sha256: $object->sha256),
             };
         } catch (Throwable $error) {
             Log::warning('DAM AI index: sampling failed.', ['asset' => $asset->id, 'error' => class_basename($error)]);
