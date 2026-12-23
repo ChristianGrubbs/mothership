@@ -2161,12 +2161,6 @@ parameters:
 			path: packages/Mothership/DAM/src/Models/Asset.php
 
 		-
-			message: '#^Parameter \#1 \$object of method Mothership\\DAM\\Services\\ContentStore\:\:holdsBlob\(\) expects Mothership\\DAM\\Models\\FileObject, Illuminate\\Database\\Eloquent\\Model given\.$#'
-			identifier: argument.type
-			count: 1
-			path: packages/Mothership/DAM/src/Models/Asset.php
-
-		-
 			message: '#^Parameter \#1 \$query of method Illuminate\\Database\\Eloquent\\Model\:\:setKeysForSaveQuery\(\) expects Illuminate\\Database\\Eloquent\\Builder\<static\(Mothership\\DAM\\Models\\Asset\)\>, Illuminate\\Database\\Eloquent\\Builder\<Mothership\\DAM\\Models\\Asset\> given\.$#'
 			identifier: argument.type
 			count: 1

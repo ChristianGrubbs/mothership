@@ -24,6 +24,7 @@ use Mothership\DAM\Services\ContentStore;
 use Mothership\DAM\Services\Duplicates\UploadReceipt;
 use Mothership\DAM\Services\Organization\AssetOrientation;
 use Mothership\DAM\Services\PanoramaClassifier;
+use Mothership\DAM\Services\PreviewBlobSizes;
 use Mothership\DAM\Support\BidiControls;
 use Mothership\DAM\Support\FilenameStem;
 use Mothership\DAM\Support\PreviewKinds;
@@ -747,7 +748,7 @@ class Asset extends Model implements AssetContract, HistoryAuditable
      *
      * @return array{url: string, mime: string, kind: string, label: string}|null
      */
-    public function playbackSource(): ?array
+    public function playbackSource(?PreviewBlobSizes $preview = null): ?array
     {
         if (strtolower((string) $this->extension) === 'dng') {
             return [
@@ -761,12 +762,12 @@ class Asset extends Model implements AssetContract, HistoryAuditable
             ];
         }
 
-        $file = $this->playbackFile();
+        $file = $this->playbackFile(preview: $preview);
 
         // A HEIC/HEIF or TIFF original plays through its WebP copy only when nothing else was chosen: a playable proxy
         // (a stitched 360 image or video, say) keeps the precedence playbackFile() gives it.
         if ($file === null) {
-            return $this->stillDerivativePlaybackSource();
+            return $this->stillDerivativePlaybackSource(preview: $preview);
         }
 
         // The original plays from its Library path (a logical key the preview route resolves through the
@@ -786,7 +787,7 @@ class Asset extends Model implements AssetContract, HistoryAuditable
             'kind'                    => $file['kind'],
             'label'                   => $file['label'],
             'server_direct_candidate' => $this->panoramaClassification()['direct_candidate'],
-            'original_url'            => $isPreviewProxy ? $this->originalPlaybackUrl() : null,
+            'original_url'            => $isPreviewProxy ? $this->originalPlaybackUrl(preview: $preview) : null,
             'is_proxy'                => $isPreviewProxy,
         ];
     }
@@ -796,13 +797,13 @@ class Asset extends Model implements AssetContract, HistoryAuditable
      *
      * @return array{url: string, mime: string, kind: string, label: string, server_direct_candidate: bool, original_url: null, is_proxy: bool}|null
      */
-    private function stillDerivativePlaybackSource(): ?array
+    private function stillDerivativePlaybackSource(?PreviewBlobSizes $preview): ?array
     {
         $original = $this->playbackAttachments()->firstWhere('role', AssetFile::ROLE_ORIGINAL);
         $mime = strtolower(trim(explode(';', (string) ($original?->fileObject?->mime_type ?: $this->mime_type))[0]));
 
         $kind = StackFileThumbnail::kind($mime, $this->file_name);
-        if ($kind === PreviewKinds::FIGCRAFT && $original && $this->assetFileExists($original)) {
+        if ($kind === PreviewKinds::FIGCRAFT && $original && $this->assetFileExists(file: $original, preview: $preview)) {
             return [
                 'url'                     => route('admin.dam.file.preview', ['path' => urlencode((string) $this->path), 'size' => 1920]),
                 'mime'                    => 'image/svg+xml', 'kind' => 'image', 'label' => trans('dam::figcraft.title'),
@@ -810,7 +811,7 @@ class Asset extends Model implements AssetContract, HistoryAuditable
             ];
         }
 
-        if (! in_array($kind, [StackFileThumbnail::KIND_HEIF, StackFileThumbnail::KIND_TIFF], true) || $original === null || ! $this->assetFileExists($original)) {
+        if (! in_array($kind, [StackFileThumbnail::KIND_HEIF, StackFileThumbnail::KIND_TIFF], true) || $original === null || ! $this->assetFileExists(file: $original, preview: $preview)) {
             return null;
         }
 
@@ -853,7 +854,7 @@ class Asset extends Model implements AssetContract, HistoryAuditable
      *
      * @return array{asset_file_id: int|null, disk: string, path: string, extension: string, mime: string, kind: string, label: string, preview_proxy: bool}|null
      */
-    public function playbackFile(): ?array
+    public function playbackFile(?PreviewBlobSizes $preview = null): ?array
     {
         $attachments = $this->playbackAttachments();
         $facts = $this->originalPlaybackFacts($attachments);
@@ -862,10 +863,10 @@ class Asset extends Model implements AssetContract, HistoryAuditable
         $originalMime = $facts['mime'];
         $originalType = $facts['type'];
 
-        $preview = $this->publishedPreviewProxy();
+        $proxy = $this->publishedPreviewProxy(preview: $preview);
 
-        if ($preview !== null) {
-            return $this->assetFilePlaybackDescriptor($preview, 'video', previewProxy: true);
+        if ($proxy !== null) {
+            return $this->assetFilePlaybackDescriptor(file: $proxy, kind: 'video', previewProxy: true);
         }
 
         // The original is the current() FileObject (the `original` attachment, already loaded here) and
@@ -875,7 +876,7 @@ class Asset extends Model implements AssetContract, HistoryAuditable
         if (
             $originalType !== null
             && $originalObject !== null
-            && $this->assetFileExists($original)
+            && $this->assetFileExists(file: $original, preview: $preview)
         ) {
             return $this->playbackDescriptor(
                 null,
@@ -900,7 +901,7 @@ class Asset extends Model implements AssetContract, HistoryAuditable
         $proxies = $attachments
             ->where('role', AssetFile::ROLE_PROXY)
             ->reject(fn (AssetFile $file): bool => $otherContentOutputs->contains($file->file_object_id))
-            ->filter(fn (AssetFile $file): bool => $this->assetFileExists($file))
+            ->filter(fn (AssetFile $file): bool => $this->assetFileExists(file: $file, preview: $preview))
             ->values();
 
         $generatedObjectId = $this->renditions()
@@ -1202,13 +1203,13 @@ class Asset extends Model implements AssetContract, HistoryAuditable
     /**
      * @return array{url: string, mime: string, label: string}|null
      */
-    public function captionSource(): ?array
+    public function captionSource(?PreviewBlobSizes $preview = null): ?array
     {
-        $caption = $this->playbackAttachments()->first(function (AssetFile $file): bool {
+        $caption = $this->playbackAttachments()->first(function (AssetFile $file) use ($preview): bool {
             if (
                 ! in_array($file->role, [AssetFile::ROLE_SIDECAR, AssetFile::ROLE_SUBTITLE], true)
                 || ! $file->fileObject
-                || ! $this->assetFileExists($file)
+                || ! $this->assetFileExists(file: $file, preview: $preview)
             ) {
                 return false;
             }
@@ -1277,16 +1278,16 @@ class Asset extends Model implements AssetContract, HistoryAuditable
     }
 
     /** Whether an attachment's blob is intact (present at its own locator with its recorded size). */
-    private function assetFileExists(AssetFile $file): bool
+    private function assetFileExists(AssetFile $file, ?PreviewBlobSizes $preview = null): bool
     {
         $object = $file->fileObject;
 
-        if ($object === null) {
+        if (! $object instanceof FileObject) {
             return false;
         }
 
         try {
-            return app(ContentStore::class)->holdsBlob($object);
+            return app(ContentStore::class)->holdsBlob(object: $object, preview: $preview);
         } catch (\Throwable) {
             return false;
         }
@@ -1333,7 +1334,7 @@ class Asset extends Model implements AssetContract, HistoryAuditable
      * no longer browser-playable — falls through to the next older DONE
      * rendition rather than sinking playback straight to the master.
      */
-    private function publishedPreviewProxy(): ?AssetFile
+    private function publishedPreviewProxy(?PreviewBlobSizes $preview = null): ?AssetFile
     {
         if ($this->panoramaClassification()['is_panorama']) {
             return null;
@@ -1358,7 +1359,7 @@ class Asset extends Model implements AssetContract, HistoryAuditable
         foreach ($objectIds as $objectId) {
             $file = $proxyAttachments->firstWhere('file_object_id', $objectId);
 
-            if ($file !== null && $this->assetFileExists($file) && $this->assetFilePlaybackType($file) === 'video') {
+            if ($file !== null && $this->assetFileExists(file: $file, preview: $preview) && $this->assetFilePlaybackType($file) === 'video') {
                 return $file;
             }
         }
@@ -1372,11 +1373,11 @@ class Asset extends Model implements AssetContract, HistoryAuditable
      * quality option. Null when the master is not something a browser can
      * decode, in which case no full-resolution capture is possible at all.
      */
-    private function originalPlaybackUrl(): ?string
+    private function originalPlaybackUrl(?PreviewBlobSizes $preview): ?string
     {
         $original = $this->playbackAttachments()->firstWhere('role', AssetFile::ROLE_ORIGINAL);
 
-        if ($this->originalBrowserPlaybackType() === null || $original === null || ! $this->assetFileExists($original)) {
+        if ($this->originalBrowserPlaybackType() === null || $original === null || ! $this->assetFileExists(file: $original, preview: $preview)) {
             return null;
         }
 

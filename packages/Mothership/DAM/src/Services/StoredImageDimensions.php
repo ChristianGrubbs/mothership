@@ -27,14 +27,14 @@ class StoredImageDimensions
      *
      * @param  array{disk:string,path:string}|null  $fallback  unused; kept for signature compatibility
      */
-    public function ensure(?FileObject $object, string $fileType, string $extension = '', ?array $fallback = null): array
+    public function ensure(?FileObject $object, string $fileType, string $extension = '', ?array $fallback = null, ?PreviewBlobSizes $preview = null): array
     {
         $technical = is_array($object?->technical) ? $object->technical : [];
         if ($object === null || $fileType !== 'image' || $this->hasDimensions($technical) || ! $this->isRaster($object, $extension)) {
             return $technical;
         }
 
-        $info = $this->measureObject($object);
+        $info = $this->measureObject(object: $object, preview: $preview);
 
         if ($info === null) {
             return $technical;
@@ -49,12 +49,21 @@ class StoredImageDimensions
     }
 
     /** @return array{width:int,height:int}|null */
-    private function measureObject(FileObject $object): ?array
+    private function measureObject(FileObject $object, ?PreviewBlobSizes $preview): ?array
     {
         $store = app(ContentStore::class);
 
         try {
-            $local = $store->localPath($object);
+            if ($preview !== null) {
+                $header = $store->previewHeader(object: $object, preview: $preview);
+                $info = $header === null ? false : @getimagesizefromstring($header);
+                if ($info !== false && $info[0] > 0 && $info[1] > 0
+                    && in_array($info[2], [IMAGETYPE_JPEG, IMAGETYPE_PNG, IMAGETYPE_GIF, IMAGETYPE_WEBP], true)) {
+                    return ['width' => $info[0], 'height' => $info[1]];
+                }
+            }
+
+            $local = $store->localPath(object: $object);
         } catch (ContentUnavailable) {
             return null;
         }

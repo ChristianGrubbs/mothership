@@ -74,6 +74,7 @@ use Mothership\DAM\Services\MetadataExtractionService;
 use Mothership\DAM\Services\MetadataFields\FieldValues;
 use Mothership\DAM\Services\ModelThumbnailService;
 use Mothership\DAM\Services\PanoramaPreviewService;
+use Mothership\DAM\Services\PreviewBlobSizes;
 use Mothership\DAM\Services\RoleBuilder;
 use Mothership\DAM\Services\Similarity\SimilarImages;
 use Mothership\DAM\Services\StackMemberMetadata;
@@ -323,7 +324,7 @@ class AssetController extends Controller
     }
 
     /** @return array{?AssetFile, array} */
-    private function originalInfo(Asset $asset): array
+    private function originalInfo(Asset $asset, ?PreviewBlobSizes $preview = null): array
     {
         /** @var AssetFile|null $original */
         $original = $asset->files()
@@ -340,6 +341,7 @@ class AssetController extends Controller
             object: $object instanceof FileObject ? $object : null,
             fileType: (string) $asset->file_type,
             extension: (string) $asset->extension,
+            preview: $preview,
         );
 
         return [$original, $technical];
@@ -1345,7 +1347,11 @@ class AssetController extends Controller
         // order; playbackAttachments() re-sorts by sort, id itself).
         $asset->load(['files' => fn ($files) => $files->orderBy('id'), 'files.fileObject'])->makeHidden('files');
 
-        $asset->previewPath = AssetHelper::getPreviewUrl($asset->path, 1356);
+        // Resolve the URL and playback from the same authorized files. Only the modal
+        // shares its S3 length observations, and only while building this response.
+        $modal = $request->boolean('modal');
+        $sizes = $modal ? new PreviewBlobSizes : null;
+        $asset->previewPath = AssetHelper::getPreviewUrl(path: $asset, size: 1356, preview: $sizes);
 
         $width = '';
         $height = '';
@@ -1356,9 +1362,9 @@ class AssetController extends Controller
             $height = $metaData['exif']['Height'] ?? $metaData['exif']['COMPUTED']['Height'] ?? '';
         }
 
-        $playbackSource = $asset->playbackSource();
-        $captionSource = $asset->captionSource();
-        $mediaUrl = $playbackSource['url'] ?? AssetHelper::getPreviewUrl($asset->path);
+        $playbackSource = $asset->playbackSource(preview: $sizes);
+        $captionSource = $asset->captionSource(preview: $sizes);
+        $mediaUrl = $playbackSource['url'] ?? AssetHelper::getPreviewUrl(path: $asset, preview: $sizes);
 
         $placeholderSvg = match ($asset->file_type) {
             'video'    => asset('storage/dam/preview/video.svg'),
@@ -1385,7 +1391,6 @@ class AssetController extends Controller
 
         // A grid that found the asset in its own result order already has both
         // neighbours. Bare-id callers and full Details still need the server order.
-        $modal = $request->boolean('modal');
         $neighbours = $modal && $request->boolean('client_order') ? null : $this->assetNeighbours->forAsset(
             asset: $asset, directoryParam: $this->directoryParam($request), includeCounts: ! $modal,
         );
@@ -1429,7 +1434,7 @@ class AssetController extends Controller
         ];
 
         if ($modal) {
-            [$original] = $this->originalInfo(asset: $asset);
+            [$original] = $this->originalInfo(asset: $asset, preview: $sizes);
 
             return response()->json($preview + [
                 'fileReference' => $this->fileReference(asset: $asset, original: $original),
