@@ -77,7 +77,8 @@ before changing concurrency. The upstream field is a string because a request ca
 no upstream or multiple attempts. These JSON records replace combined access log lines
 for the listed Library routes. They omit client addresses, user agents, referrers,
 query strings and file identifiers. Other routes keep the combined format.
-Web page bundles remain excluded from access logs.
+Web page bundles remain excluded from access logs. See the [Library benchmark](library-benchmark.md)
+for separating first preview and CLI latency from server timings.
 
 ```bash
 cd /srv/mothership

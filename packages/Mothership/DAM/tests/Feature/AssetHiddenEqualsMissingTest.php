@@ -134,6 +134,7 @@ it('checks every owner of a shared blob even when a readable asset uses the same
     $this->get($url)->assertNotFound();
     $this->get(route('admin.dam.file.thumbnail', ['path' => $this->visible->path]))->assertOk();
     $this->getJson(route('admin.dam.assets.show', $this->hidden->id).'?modal=1')->assertNotFound();
+    $this->getJson(route('admin.dam.assets.show', $this->hidden->id).'?modal=1&client_order=1')->assertNotFound();
 });
 
 it('answers a folder-visible but file-private asset like a missing one on every per-asset endpoint', function () {

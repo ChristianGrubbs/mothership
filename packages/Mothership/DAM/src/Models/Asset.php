@@ -397,16 +397,16 @@ class Asset extends Model implements AssetContract, HistoryAuditable
      */
     public function scopeVisibleCaptures($query)
     {
-        return $query->where(function ($q) {
-            $q->whereNull('dam_assets.capture_group_id')->orWhereNotExists(function ($sub) {
-                $sub->selectRaw('1')->from('dam_capture_groups')
-                    ->whereColumn('dam_capture_groups.id', 'dam_assets.capture_group_id')
-                    ->whereNotNull('dam_capture_groups.primary_asset_id')
-                    ->whereColumn('dam_capture_groups.primary_asset_id', '!=', 'dam_assets.id')
-                    ->whereExists(fn ($primary) => $primary->selectRaw('1')->from('dam_assets as capture_primary')
-                        ->whereColumn('capture_primary.id', 'dam_capture_groups.primary_asset_id')
-                        ->whereNull('capture_primary.deleted_at'));
-            });
+        // A null group id cannot match the equality below, so NOT EXISTS already
+        // includes ungrouped assets. A separate OR prevents a PostgreSQL anti-join.
+        return $query->whereNotExists(function ($sub) {
+            $sub->selectRaw('1')->from('dam_capture_groups')
+                ->whereColumn('dam_capture_groups.id', 'dam_assets.capture_group_id')
+                ->whereNotNull('dam_capture_groups.primary_asset_id')
+                ->whereColumn('dam_capture_groups.primary_asset_id', '!=', 'dam_assets.id')
+                ->whereExists(fn ($primary) => $primary->selectRaw('1')->from('dam_assets as capture_primary')
+                    ->whereColumn('capture_primary.id', 'dam_capture_groups.primary_asset_id')
+                    ->whereNull('capture_primary.deleted_at'));
         });
     }
 

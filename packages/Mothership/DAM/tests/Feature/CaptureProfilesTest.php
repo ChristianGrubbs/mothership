@@ -155,8 +155,11 @@ it('preserves manual primary on later uploads and exposes every file after prima
     $preferred = captureAsset($folder, 'same.osv');
     app(CaptureGroupingService::class)->autoGroup(assetId: $preferred->id);
     $this->getJson('/admin/dam/assets/'.$video->id.'/capture')->assertJsonPath('group.primary_asset_id', $video->id);
+    $standalone = captureAsset($folder, 'standalone.mp4');
+    $listed = Asset::query()->visibleCaptures()->whereIn('id', [$standalone->id, $video->id, $sidecar->id, $preferred->id]);
+    expect((clone $listed)->orderBy('id')->pluck('id')->all())->toBe([$video->id, $standalone->id]);
     $video->delete();
-    expect(Asset::query()->visibleCaptures()->whereIn('id', [$sidecar->id, $preferred->id])->count())->toBe(2);
+    expect($listed->orderBy('id')->pluck('id')->all())->toBe([$sidecar->id, $preferred->id, $standalone->id]);
 });
 
 it('keeps a capture on storage-only changes and detaches only a renamed member', function () {

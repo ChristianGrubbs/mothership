@@ -459,7 +459,10 @@
                         ? this.showUrlTemplate.replace('__id__', id) + '?directory_id=' + encodeURIComponent(this.previewDirectoryId)
                         : this.showUrlTemplate.replace('__id__', id);
 
-                    this.$axios.get(showUrl, {params: {modal: 1}})
+                    const params = {modal: 1};
+                    const order = window.MothershipPreviewNavigation.neighbours({siblings: this.previewSiblings, currentId: id});
+                    if (order.position !== null) params.client_order = 1;
+                    this.$axios.get(showUrl, {params})
                         .then(response => {
                             if (requestGeneration !== this._previewRequestGeneration) return;
 
