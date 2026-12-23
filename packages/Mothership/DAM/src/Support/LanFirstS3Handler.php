@@ -29,11 +29,10 @@ final class LanFirstS3Handler
 
     private const ROUTE_TTL_SECONDS = 30;
 
-    private const LAN_CONNECT_TIMEOUT_SECONDS = 1.0;
+    // Leave room for the first TCP retry, observed just over one second on the LAN.
+    private const LAN_CONNECT_TIMEOUT_SECONDS = 1.5;
 
     private const LAN_STALL_SECONDS = 15;
-
-    private const PROBE_TIMEOUT_SECONDS = 1.0;
 
     private readonly Closure $transport;
 
@@ -100,8 +99,8 @@ final class LanFirstS3Handler
     {
         try {
             $response = ($this->transport)(new Request('GET', rtrim($this->lanEndpoint, '/').'/'), [
-                'connect_timeout' => self::PROBE_TIMEOUT_SECONDS,
-                'timeout'         => self::PROBE_TIMEOUT_SECONDS,
+                'connect_timeout' => self::LAN_CONNECT_TIMEOUT_SECONDS,
+                'timeout'         => self::LAN_CONNECT_TIMEOUT_SECONDS,
                 'http_errors'     => false,
             ])->wait();
 
