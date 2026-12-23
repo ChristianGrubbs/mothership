@@ -8,6 +8,7 @@ use Mothership\DAM\Models\Asset;
 use Mothership\DAM\Models\Directory;
 use Mothership\DAM\Models\FileObject;
 use Mothership\DAM\Services\ContentStore;
+use Mothership\DAM\Services\PreviewBlobSizes;
 use Mothership\DAM\Services\WebPageInspector;
 use Mothership\DAM\Services\WebPageTelemetry;
 use Mothership\DAM\Support\AdobeFormats;
@@ -210,8 +211,10 @@ class AssetHelper
      * never `$path` itself (a Library-path mirror is not guaranteed to exist once slice 4 lands, and a
      * content-deduplicated asset's bytes may not even live at that path today).
      */
-    public static function getPreviewUrl(string $path, ?int $size = null): string
+    public static function getPreviewUrl(string|Asset $path, ?int $size = null, ?PreviewBlobSizes $preview = null): string
     {
+        $asset = $path instanceof Asset ? $path : null;
+        $path = $asset === null ? $path : (string) $asset->path;
         $previewUrl = route('admin.dam.file.preview', [
             'path' => urlencode($path),
             'size' => $size,
@@ -223,7 +226,7 @@ class AssetHelper
             return $previewUrl;
         }
 
-        $object = self::currentObjectForLibraryPath($path);
+        $object = self::currentObjectForLibraryPath(path: $path, asset: $asset);
 
         if ($object === null || ! self::isSupportedMediaFile((string) $object->mime_type)) {
             return $previewUrl;
@@ -237,7 +240,7 @@ class AssetHelper
         try {
             $store = app(ContentStore::class);
 
-            if (! $store->holdsBlob($object)) {
+            if (! $store->holdsBlob(object: $object, preview: $preview)) {
                 return $previewUrl;
             }
 
@@ -320,9 +323,9 @@ class AssetHelper
     }
 
     /** The FileObject a Library path's asset currently reads from, or null when there is none. */
-    private static function currentObjectForLibraryPath(string $path): ?FileObject
+    private static function currentObjectForLibraryPath(string $path, ?Asset $asset): ?FileObject
     {
-        $asset = Asset::query()->where('path', $path)->first();
+        $asset ??= Asset::query()->where('path', $path)->first();
 
         if ($asset === null) {
             return null;

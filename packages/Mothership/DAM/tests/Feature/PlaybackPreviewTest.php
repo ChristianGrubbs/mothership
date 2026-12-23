@@ -1,8 +1,13 @@
 <?php
 
+use Aws\CommandInterface;
+use Aws\Result;
+use GuzzleHttp\Promise\Create;
+use GuzzleHttp\Psr7\Utils;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Mothership\DAM\Jobs\GenerateVideoThumbnail;
 use Mothership\DAM\Models\Asset;
 use Mothership\DAM\Models\AssetFile;
@@ -31,6 +36,94 @@ function attachPreviewAssetToDirectory(Asset $asset, Directory $directory): Asse
 
     return $asset;
 }
+
+// Use the real Flysystem and SDK paths, replacing only the transport.
+function previewS3Disk(Closure $handler): void
+{
+    config(['dam.asset_disk' => Directory::ASSETS_DISK_AWS]);
+    Storage::set(Directory::ASSETS_DISK_AWS, Storage::build([
+        'driver'                  => 's3', 'region' => 'us-east-1', 'bucket' => 'modal-test', 'root' => 'library',
+        'key'                     => Str::random(), 'secret' => Str::random(), 'endpoint' => 'https://s3.test',
+        'use_path_style_endpoint' => true, 'handler' => $handler,
+    ]));
+}
+
+it('checks the remote original once per image preview and detects truncation on reopen', function () {
+    $asset = Asset::factory()->create([
+        'file_name' => 'modal.jpg', 'path' => 'assets/Root/modal.jpg',
+        'file_type' => 'image', 'extension' => 'jpg', 'mime_type' => 'image/jpeg',
+    ]);
+    putAssetContent($asset, 'modal-original');
+    $object = app(ContentStore::class)->current($asset);
+    $disk = Directory::ASSETS_DISK_AWS;
+    $object->forceFill([
+        'disk'      => $disk, 'mime_type' => 'image/jpeg',
+        'technical' => ['width' => 4096, 'height' => 4096],
+    ])->save();
+    $length = (int) $object->size;
+    $calls = [];
+
+    // Count requests at the SDK boundary. Both exists() and size() can send a HEAD.
+    previewS3Disk(function (CommandInterface $command) use (&$calls, &$length) {
+        $calls[] = [$command->getName(), $command['Key']];
+
+        return Create::promiseFor(new Result(['ContentLength' => $length]));
+    });
+    $url = route('admin.dam.assets.show', $asset->id).'?modal=1&client_order=1';
+    $head = ['HeadObject', 'library/'.$object->path];
+    $response = $this->getJson($url)->assertOk()->assertJsonPath('playbackSource.kind', 'image');
+    expect($calls)->toBe([$head])
+        ->and($response->json('previewPath'))->toContain($object->path, 'X-Amz-Signature=');
+
+    $length--;
+    $path = ['path' => urlencode($asset->path)];
+    $this->getJson($url)->assertOk()
+        ->assertJsonPath('playbackSource', null)
+        ->assertJsonPath('previewPath', route('admin.dam.file.preview', $path + ['size' => 1356]))
+        ->assertJsonPath('mediaUrl', route('admin.dam.file.preview', $path));
+    expect($calls)->toBe([$head, $head]);
+});
+
+it('measures a remote still on first preview and falls back if ranges are ignored', function (bool $ranges) {
+    $asset = Asset::factory()->create([
+        'file_name'     => 'header.png', 'path' => 'assets/Root/header.png',
+        'file_type'     => 'image', 'extension' => 'png', 'mime_type' => 'image/png',
+        'panorama_mode' => Asset::PANORAMA_AUTO,
+    ]);
+    $bytes = "\x89PNG\r\n\x1a\n".pack('N', 13).'IHDR'.pack('NN', 1200, 600).str_repeat("\0", 100000);
+    putAssetContent($asset, $bytes);
+    $object = app(ContentStore::class)->current($asset);
+    $object->forceFill(['disk' => Directory::ASSETS_DISK_AWS, 'mime_type' => 'image/png', 'technical' => null])->save();
+    $calls = [];
+    previewS3Disk(function (CommandInterface $command) use (&$calls, $bytes, $ranges) {
+        $range = $command['Range'] ?? null;
+        $calls[] = [$command->getName(), $command['Key'], $range];
+        $data = ['ContentLength' => strlen($bytes)];
+        if ($command->getName() === 'GetObject') {
+            if ($range !== null && $ranges) {
+                $end = (int) substr($range, strlen('bytes=0-'));
+                $data['ContentRange'] = 'bytes 0-'.$end.'/'.strlen($bytes);
+                $data['ContentLength'] = $end + 1;
+            }
+            $data['Body'] = Utils::streamFor(substr($bytes, 0, $data['ContentLength']));
+        }
+
+        return Create::promiseFor(new Result($data));
+    });
+    $url = route('admin.dam.assets.show', $asset->id).'?modal=1';
+    $this->getJson($url)->assertOk()->assertJsonPath('fileReference.sha256', $object->sha256);
+    $key = 'library/'.$object->path;
+    if ($ranges) {
+        expect($calls)->toBe([['HeadObject', $key, null], ['GetObject', $key, 'bytes=0-65535']]);
+    } else {
+        expect($calls)->toContain(['GetObject', $key, 'bytes=0-65535'], ['GetObject', $key, null]);
+    }
+    expect($object->fresh()->technical)->toMatchArray(['width' => 1200, 'height' => 600]);
+
+    $calls = [];
+    $this->getJson($url)->assertOk()->assertJsonPath('playbackSource.kind', 'pano360-image');
+    expect($calls)->toBe([['HeadObject', $key, null]]);
+})->with(['range supported' => [true], 'range ignored' => [false]]);
 
 it('routes imported 2:1 PNG and JPEG originals to the image panorama viewer', function (string $extension, string $mime) {
     $asset = Asset::factory()->create([

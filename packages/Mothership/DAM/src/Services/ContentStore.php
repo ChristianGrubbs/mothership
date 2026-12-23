@@ -3,7 +3,9 @@
 namespace Mothership\DAM\Services;
 
 use Closure;
+use GuzzleHttp\Psr7\Utils;
 use Illuminate\Contracts\Filesystem\Filesystem;
+use Illuminate\Filesystem\AwsS3V3Adapter;
 use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
@@ -22,6 +24,7 @@ use Mothership\DAM\Models\FileObject;
 use Mothership\DAM\Support\LocalFile;
 use Mothership\DAM\Support\RequestId;
 use Mothership\DAM\Support\WritesContentAddressedObjects;
+use Psr\Http\Message\StreamInterface;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\HeaderUtils;
@@ -429,10 +432,77 @@ class ContentStore
     }
 
     /** Whether `$object` names an intact blob: a content-addressed locator holding exactly `$object->size` bytes. */
-    public function holdsBlob(FileObject $object): bool
+    public function holdsBlob(FileObject $object, ?PreviewBlobSizes $preview = null): bool
     {
-        return $this->isObjectPath($object->path, $object->sha256)
-            && $this->objectIsIntact((string) $object->disk, (string) $object->path, (int) $object->size);
+        if (! $this->isObjectPath(path: $object->path, sha256: $object->sha256)) {
+            return false;
+        }
+
+        // On S3, size() already issues HeadObject. Compare the observed length to each
+        // record separately, even when two attachments point to the same valid key.
+        if ($preview !== null && $object->disk === Directory::ASSETS_DISK_AWS) {
+            return $preview->forPath(
+                path: (string) $object->path,
+                read: fn () => $this->diskSizeOrNull(disk: $object->disk, path: (string) $object->path),
+            ) === (int) $object->size;
+        }
+
+        return $this->objectIsIntact(disk: (string) $object->disk, path: (string) $object->path, expectedSize: (int) $object->size);
+    }
+
+    /** A verified remote preview may need only the header. Null requests the normal localPath read. */
+    public function previewHeader(FileObject $object, PreviewBlobSizes $preview): ?string
+    {
+        if ($object->disk !== Directory::ASSETS_DISK_AWS) {
+            return null;
+        }
+        if (! $this->holdsBlob(object: $object, preview: $preview)) {
+            throw $this->unavailable(reason: ContentUnavailable::BLOB_MISSING, loc: 'previewHeader', object: $object);
+        }
+
+        $size = (int) $object->size;
+        $length = min(65536, $size);
+        $disk = Storage::disk($object->disk);
+        if ($length <= 0 || ! $disk instanceof AwsS3V3Adapter) {
+            return null;
+        }
+
+        $warm = $this->warmCopy(object: $object);
+        if ($warm !== null) {
+            $bytes = @file_get_contents(filename: $warm, length: $length);
+            if ($bytes !== false && strlen($bytes) === $length) {
+                return $bytes;
+            }
+        }
+
+        $end = $length - 1;
+        try {
+            // Stream so even a server ignoring Range cannot buffer the entire original here.
+            $result = $disk->getClient()->getObject([
+                'Bucket' => $disk->getConfig()['bucket'],
+                'Key'    => $disk->path($object->path),
+                'Range'  => "bytes=0-{$end}",
+                '@http'  => ['stream' => true],
+            ]);
+            $body = $result['Body'];
+            if (! $body instanceof StreamInterface) {
+                return null;
+            }
+            try {
+                if ($result['ContentRange'] !== "bytes 0-{$end}/{$size}" || (int) $result['ContentLength'] !== $length) {
+                    return null;
+                }
+                $bytes = Utils::copyToString(stream: $body, maxLen: $length);
+
+                return strlen($bytes) === $length ? $bytes : null;
+            } finally {
+                $body->close();
+            }
+        } catch (Throwable) {
+            $this->log('debug', 'preview_range_unavailable', 'previewHeader', ['file_object_id' => $object->getKey()], verbose: true);
+
+            return null;
+        }
     }
 
     /**
