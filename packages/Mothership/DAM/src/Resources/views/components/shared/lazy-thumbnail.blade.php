@@ -2,9 +2,28 @@
 @push('scripts')
 <script type="module">
     const pendingThumbnails = new Map();
+    const readyThumbnails = new Set();
     let thumbnailObserver = null;
+    let previewTimer = null;
+
+    // Only hold new loads while the preview's details request gets a head start.
+    window.MothershipThumbnails = {
+        prioritizePreview() {
+            clearTimeout(previewTimer);
+            previewTimer = setTimeout(() => {
+                previewTimer = null;
+                for (const el of readyThumbnails) startThumbnail(el);
+            }, 75);
+        },
+    };
+
+    function startThumbnail(el) {
+        el.src = pendingThumbnails.get(el);
+        stopThumbnail(el);
+    }
 
     function stopThumbnail(el) {
+        readyThumbnails.delete(el);
         thumbnailObserver?.unobserve(el);
         pendingThumbnails.delete(el);
 
@@ -35,24 +54,26 @@
         }
 
         el.dataset.thumbState = 'loading';
+        pendingThumbnails.set(el, src);
 
         if (!('IntersectionObserver' in window)) {
-            el.src = src;
+            if (previewTimer === null) startThumbnail(el);
+            else readyThumbnails.add(el);
             return;
         }
 
         if (!thumbnailObserver) {
             thumbnailObserver = new IntersectionObserver(entries => {
                 for (const entry of entries) {
-                    if (entry.isIntersecting && pendingThumbnails.has(entry.target)) {
-                        entry.target.src = pendingThumbnails.get(entry.target);
-                        stopThumbnail(entry.target);
-                    }
+                    const el = entry.target;
+                    if (!pendingThumbnails.has(el)) continue;
+                    if (!entry.isIntersecting) readyThumbnails.delete(el);
+                    else if (previewTimer === null) startThumbnail(el);
+                    else readyThumbnails.add(el);
                 }
             }, { rootMargin: '160px' });
         }
 
-        pendingThumbnails.set(el, src);
         thumbnailObserver.observe(el);
     }
 

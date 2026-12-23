@@ -36,6 +36,8 @@ function routeHandler(Closure $onObject, ?Response $probeAnswer = null, ?Reposit
 
         public int $probes = 0;
 
+        public array $probeOptions = [];
+
         public LanFirstS3Handler $handler;
     };
 
@@ -43,6 +45,7 @@ function routeHandler(Closure $onObject, ?Response $probeAnswer = null, ?Reposit
         transport: function (RequestInterface $request, array $options) use ($recorder, $onObject, $probeAnswer) {
             if ($request->getUri()->getPath() === '/') {
                 $recorder->probes++;
+                $recorder->probeOptions = $options;
 
                 return Create::promiseFor($probeAnswer ?? garageAnswer());
             }
@@ -67,6 +70,19 @@ it('sends object traffic to the home network and keeps the signed public host', 
     $sent = $route->sent[0]['request'];
     expect((string) $sent->getUri())->toBe(LAN_ENDPOINT.'/bucket/asset.mp4')
         ->and($sent->getHeaderLine('Host'))->toBe('s3.example.test');
+});
+
+it('allows a TCP retry for the probe and LAN object but respects a tighter caller limit', function () {
+    $route = routeHandler(onObject: fn () => Create::promiseFor(new Response(200)));
+    $request = new Request('HEAD', PUBLIC_OBJECT);
+
+    ($route->handler)($request, [])->wait();
+    ($route->handler)($request, ['connect_timeout' => 0.5])->wait();
+
+    expect($route->probeOptions['connect_timeout'])->toBe(1.5)
+        ->and($route->probeOptions['timeout'])->toBe(1.5)
+        ->and($route->sent[0]['options']['connect_timeout'])->toBe(1.5)
+        ->and($route->sent[1]['options']['connect_timeout'])->toBe(0.5);
 });
 
 it('stays on the public address when something else answers at the home-network address', function () {

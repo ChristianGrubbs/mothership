@@ -462,6 +462,7 @@
                     const params = {modal: 1};
                     const order = window.MothershipPreviewNavigation.neighbours({siblings: this.previewSiblings, currentId: id});
                     if (order.position !== null) params.client_order = 1;
+                    window.MothershipThumbnails?.prioritizePreview();
                     this.$axios.get(showUrl, {params})
                         .then(response => {
                             if (requestGeneration !== this._previewRequestGeneration) return;

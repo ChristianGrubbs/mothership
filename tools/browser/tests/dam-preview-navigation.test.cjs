@@ -246,6 +246,50 @@ function loadCallerMethods(relativeViewPath) {
     return withSiblingMethods(definition.methods);
 }
 
+test('preview navigation holds only newly visible thumbnails and releases current cards after 75 ms', t => {
+    t.mock.timers.enable({apis: ['setTimeout']});
+    const definition = previewModalDefinition();
+    const {window} = definition.__env;
+    let visibility, directive;
+    window.IntersectionObserver = class {
+        constructor(callback) { visibility = callback; }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+    };
+    const view = fs.readFileSync(path.join(root, base + 'Resources/views/components/shared/lazy-thumbnail.blade.php'), 'utf8');
+    vm.runInNewContext(view.match(/<script type="module">([\s\S]*?)<\/script>/)[1], {
+        window, IntersectionObserver: window.IntersectionObserver, setTimeout, clearTimeout,
+        app: {directive(name, hooks) { directive = hooks; }},
+    });
+    const card = value => {
+        const el = {dataset: {}, addEventListener() {}, removeAttribute() { delete this.src; }};
+        directive.mounted(el, {value});
+        visibility([{target: el, isIntersecting: true}]);
+        return el;
+    };
+    const calls = [];
+    const state = previewModalState(definition, {$axios: fakeAxios(calls, [])});
+    const existing = card('existing');
+    state.openById(20);
+    assert.equal(calls.length, 1);
+    const visible = card('visible'), removed = card('removed'), scrolled = card('scrolled');
+    directive.unmounted(removed);
+    visibility([{target: scrolled, isIntersecting: false}]);
+    t.mock.timers.tick(74);
+    assert.equal(existing.src, 'existing');
+    assert.equal(visible.src, undefined);
+    state.openById(21);
+    t.mock.timers.tick(74);
+    assert.equal(visible.src, undefined);
+    t.mock.timers.tick(1);
+    assert.equal(visible.src, 'visible');
+    assert.equal(removed.src, undefined);
+    assert.equal(scrolled.src, undefined);
+    visibility([{target: scrolled, isIntersecting: true}]);
+    assert.equal(scrolled.src, 'scrolled');
+});
+
 test('only skips server neighbours for a target in the visible page order', () => {
     const definition = previewModalDefinition();
     const requests = [];
