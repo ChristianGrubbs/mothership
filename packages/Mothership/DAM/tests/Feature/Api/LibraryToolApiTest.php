@@ -508,6 +508,103 @@ it('checks compressed .blend bytes in library saves into a stack', function (boo
     'gzip-compressed text'  => ['gzip text', 'application/gzip', 422],
 ]);
 
+it('asks the stack\'s design over REST before a save in one request or in parts stores anything', function () {
+    config(['dam.explorer.upload.chunk_bytes' => 64]);
+    $cover = ($this->send)('admin.api.dam.library_tools.save', ($this->saveArguments)(($this->png)('south-front.png'), ['design' => 'South front']), ($this->png)('south-front.png'))->assertOk()->json('result');
+    expect($cover['design'])->toBe('South front');
+    $stack = (int) $cover['asset_id'];
+    $path = ($this->png)('plaza-trees.png', 32);
+    $bytes = (string) file_get_contents($path);
+    $arguments = fn (array $extra = []): array => ['local_path' => $path, 'stack_asset_id' => $stack, 'producer' => ['tool' => 'blender'], 'request_id' => (string) Str::uuid(), ...$extra];
+    $chunked = ['size' => strlen($bytes), 'sha256' => hash('sha256', $bytes), 'last_modified' => 1_788_864_000_000];
+    $uploads = ChunkUpload::query()->count();
+
+    ($this->send)('admin.api.dam.library_tools.save', $arguments(['design' => 'Plaza trees']), $path)->assertStatus(409)
+        ->assertJsonPath('error', 'The stack of asset '.$stack.' holds the design "South front", and this save names the design "Plaza trees". A stack holds one design, with its revisions and variants: save a different part of the project as a new asset, with its own design. Nothing was saved.');
+    expect(chunkedSave($this->headers, $arguments(['design' => 'Plaza trees']), 'plaza-trees.png', $chunked)->assertStatus(409)->json('error'))->toContain('this save names the design "Plaza trees"');
+    expect(chunkedSave($this->headers, $arguments(), 'plaza-trees.png', $chunked)->assertStatus(409)->json('error'))->toContain('this save names no design');
+    // Refused before an upload was opened, so no parts are ever sent for it.
+    expect(ChunkUpload::query()->count())->toBe($uploads);
+
+    // The stack's own design goes through in parts as before.
+    $named = $arguments(['design' => 'south front']);
+    $pending = chunkedSave($this->headers, $named, 'south-front-night.png', $chunked)->assertStatus(202)->json('upload');
+    sendSaveParts($pending, $bytes, $this->headers);
+    expect(chunkedSave($this->headers, $named, 'south-front-night.png', $chunked)->assertOk()->json('result'))->toMatchArray(['asset_id' => $stack, 'stack' => true, 'design' => 'South front', 'replayed' => false]);
+    expect(($this->send)('admin.api.dam.library_tools.update', ['asset_id' => $stack, 'design' => 'Entrance'])->assertOk()->json('result.design'))->toBe('Entrance');
+    expect(($this->send)('admin.api.dam.library_tools.get_asset', ['asset_id' => $stack])->assertOk()->json('result.design'))->toBe('Entrance');
+});
+
+it('asks a save in parts for the stack\'s design once, when its upload opens, so a design corrected on the way strands no file', function () {
+    config(['dam.explorer.upload.chunk_bytes' => 64]);
+    $cover = ($this->send)('admin.api.dam.library_tools.save', ($this->saveArguments)(($this->png)('south-front.png'), ['design' => 'South front']), ($this->png)('south-front.png'))->assertOk()->json('result');
+    $stack = (int) $cover['asset_id'];
+    $members = fn (): int => DB::table('dam_asset_files')->where('dam_asset_id', $stack)->count();
+    $before = $members();
+    $correct = fn (string $design) => ($this->send)('admin.api.dam.library_tools.update', ['asset_id' => $stack, 'design' => $design])->assertOk();
+    $file = function (string $name, int $size, string $design) use ($stack): array {
+        $bytes = (string) file_get_contents(($this->png)($name, $size));
+
+        return [$name, $bytes, ['local_path' => $this->scratch.'/in/'.$name, 'stack_asset_id' => $stack, 'design' => $design, 'producer' => ['tool' => 'blender'], 'request_id' => (string) Str::uuid()],
+            ['size'                          => strlen($bytes), 'sha256' => hash('sha256', $bytes), 'last_modified' => 1_788_864_000_000]];
+    };
+
+    // Corrected after the upload opened and before its parts were assembled: the file the finalize job attaches is
+    // this save, with its receipt, never a 409 that says nothing was saved.
+    [$name, $bytes, $arguments, $chunked] = $file('south-front-dusk.png', 32, 'South front');
+    $pending = chunkedSave($this->headers, $arguments, $name, $chunked)->assertStatus(202)->json('upload');
+    $correct('South elevation');
+    expect(chunkedSave($this->headers, $arguments, $name, $chunked)->assertStatus(202)->json('upload.uuid'))->toBe($pending['uuid']);
+    sendSaveParts($pending, $bytes, $this->headers);
+    $first = chunkedSave($this->headers, $arguments, $name, $chunked)->assertOk()->json('result');
+    expect($first)->toMatchArray(['asset_id' => $stack, 'stack' => true, 'design' => 'South elevation', 'replayed' => false])
+        ->and($members())->toBe($before + 1)
+        ->and(DB::table('dam_creative_hub_saves')->where('request_id', strtolower($arguments['request_id']))->value('asset_file_id'))->toBe($first['file_id']);
+
+    // Corrected after the file was attached and before the call that records its receipt: that call still records it.
+    [$name, $bytes, $arguments, $chunked] = $file('south-front-rain.png', 40, 'South elevation');
+    $pending = chunkedSave($this->headers, $arguments, $name, $chunked)->assertStatus(202)->json('upload');
+    sendSaveParts($pending, $bytes, $this->headers);
+    $correct('South front');
+    $second = chunkedSave($this->headers, $arguments, $name, $chunked)->assertOk()->json('result');
+    expect($second)->toMatchArray(['asset_id' => $stack, 'stack' => true, 'design' => 'South front', 'replayed' => false])
+        ->and($members())->toBe($before + 2)
+        ->and(chunkedSave($this->headers, $arguments, $name, $chunked)->assertOk()->json('result'))->toMatchArray(['file_id' => $second['file_id'], 'replayed' => true]);
+
+    // Until a save in parts records its result its request_id is its own. Sent in one request under it, the same
+    // file is refused before anything is staged (attaching would add a second member and take the receipt), and so
+    // is another file, whatever design it names. The save in parts then records the member the finalize job attached.
+    [$name, $bytes, $arguments, $chunked] = $file('south-front-fog.png', 44, 'South front');
+    $pending = chunkedSave($this->headers, $arguments, $name, $chunked)->assertStatus(202)->json('upload');
+    $inParts = 'This request_id belongs to a save in parts into this stack that has not recorded its result. Finish that save in parts with the same file, or use a new request_id for a new save. This call stored nothing.';
+    $changed = 'This request_id was already used for a different file or destination. Use a new request_id for a new save.';
+    foreach (['Plaza trees', 'South front'] as $design) {
+        [$otherName, , $other, $otherChunked] = $file('plaza-trees.png', 56, $design);
+        chunkedSave($this->headers, ['request_id' => $arguments['request_id']] + $other, $otherName, $otherChunked)->assertStatus(409)->assertJsonPath('error', $changed);
+        ($this->send)('admin.api.dam.library_tools.save', ['request_id' => $arguments['request_id']] + $other, $other['local_path'])->assertStatus(409)->assertJsonPath('error', $inParts);
+    }
+    sendSaveParts($pending, $bytes, $this->headers);
+    $correct('South elevation');
+    ($this->send)('admin.api.dam.library_tools.save', $arguments, $arguments['local_path'])->assertStatus(409)->assertJsonPath('error', $inParts);
+    expect($members())->toBe($before + 3)
+        ->and(DB::table('dam_creative_hub_saves')->where('request_id', strtolower($arguments['request_id']))->exists())->toBeFalse();
+    $third = chunkedSave($this->headers, $arguments, $name, $chunked)->assertOk()->json('result');
+    expect($third)->toMatchArray(['asset_id' => $stack, 'stack' => true, 'design' => 'South elevation', 'replayed' => false])
+        ->and($members())->toBe($before + 3);
+    // Once recorded, the request_id replays its result in either transport.
+    expect(($this->send)('admin.api.dam.library_tools.save', $arguments, $arguments['local_path'])->assertOk()->json('result'))->toMatchArray(['file_id' => $third['file_id'], 'replayed' => true])
+        ->and($members())->toBe($before + 3);
+
+    // A design cleared on the way leaves a receipt that states the stack as it is, not whether a check ran.
+    [$name, $bytes, $arguments, $chunked] = $file('south-front-noon.png', 52, 'South elevation');
+    $pending = chunkedSave($this->headers, $arguments, $name, $chunked)->assertStatus(202)->json('upload');
+    $correct('');
+    sendSaveParts($pending, $bytes, $this->headers);
+    $cleared = chunkedSave($this->headers, $arguments, $name, $chunked)->assertOk()->json('result');
+    expect($cleared['design'])->toBeNull()
+        ->and($cleared['note'])->toContain('This stack has no design recorded, so the design this save named is not kept')->not->toContain('checked');
+});
+
 it('saves a large file into a stack through library_save in parts, resends a part safely, then replays the request_id', function () {
     config(['dam.explorer.upload.chunk_bytes' => 64]);
     $stack = hubAsset($this->folder);
