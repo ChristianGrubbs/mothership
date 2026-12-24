@@ -64,6 +64,9 @@ class LibraryOperations
 
     private const REQUEST_CHANGED = 'This request_id was already used for a different file or destination. Use a new request_id for a new save.';
 
+    /** A call in one request under the request_id of a save in parts that has not recorded its result (checkDesign). */
+    private const REQUEST_IN_PARTS = 'This request_id belongs to a save in parts into this stack that has not recorded its result. Finish that save in parts with the same file, or use a new request_id for a new save. This call stored nothing.';
+
     /** How far library_fetch counts name-2, name-3 ... before refusing a crowded folder. */
     private const MAX_NAME_TRIES = 1000;
 
@@ -650,14 +653,9 @@ class LibraryOperations
             $stack = $this->access->for(context: AccessContext::forAdmin(admin: $actor, purpose: AccessContext::PURPOSE_EDIT), asset: (int) $arguments['stack_asset_id'])->allowedOrFail();
             abort_if($stack->isMerged(), 409);
             abort_if(($arguments['title'] ?? '') !== '', 422, 'title names a new asset. To rename the stack asset, use library_update.');
-            $opened = $this->checkDesign(actor: $actor, stack: $stack, arguments: $arguments);
+            $this->checkDesign(actor: $actor, stack: $stack, arguments: $arguments, inParts: false);
 
-            return $this->withStagedFile(source: $source, size: $size, name: $arguments['name'] ?? null, use: function (UploadedFile $file, string $name, string $sha256) use ($actor, $stack, $arguments, $size, $app, $record, $references, $opened): array {
-                // The request_id of a save in parts carries only that same file past the check, whichever way it is sent.
-                abort_if($opened !== null && ($opened->original_name !== $name || (int) $opened->expected_bytes !== $size || ! hash_equals((string) $opened->source_fingerprint, $sha256)), 409, self::REQUEST_CHANGED);
-
-                return $this->saveStackFile(actor: $actor, stack: $stack, arguments: $arguments, file: $file, name: $name, sha256: $sha256, size: $size, app: $app, record: $record, references: $references);
-            });
+            return $this->withStagedFile(source: $source, size: $size, name: $arguments['name'] ?? null, use: fn (UploadedFile $file, string $name, string $sha256) => $this->saveStackFile(actor: $actor, stack: $stack, arguments: $arguments, file: $file, name: $name, sha256: $sha256, size: $size, app: $app, record: $record, references: $references));
         }
         abort_unless($this->can(actor: $actor, permission: 'dam.asset.upload'), 403);
         $folder = Directory::query()->findOrFail((int) $arguments['folder_id']);
@@ -697,26 +695,28 @@ class LibraryOperations
      * recorded refuses a save that names a different one, or none.
      *
      * A save is asked once, when it starts. The replay of a save that already finished is not asked again, so it
-     * answers its receipt even after the stack's design was changed. Nor is a call under the request_id of a save in
-     * parts whose upload into this stack is open: it was asked when that upload opened, and its later calls only
-     * report or finish it, so a design corrected while the parts go up cannot strand a file the finalize job has
-     * attached, or answer "Nothing was saved" for one that is in the stack. That upload is returned, because the
-     * request_id carries only its own file past the check: stackChunkUpload holds a save in parts to it, and save()
-     * a save in one request.
+     * answers its receipt even after the stack's design was changed. Nor are the later calls of a save in parts
+     * ($inParts) once its upload into this stack is open: they only report or finish that upload, which
+     * stackChunkUpload holds to the same file, so a design corrected while the parts go up cannot strand a file the
+     * finalize job has attached, or answer "Nothing was saved" for one that is in the stack.
+     *
+     * Until that save records its result its request_id is its own: a call in one request under it is refused before
+     * anything is staged, whatever file or design it names. Attaching there would add a second member beside the one
+     * the finalize job stores (an SVG is normalized when published, so its bytes differ) and take the receipt from it.
      */
-    private function checkDesign(Admin $actor, Asset $stack, array $arguments): ?ChunkUpload
+    private function checkDesign(Admin $actor, Asset $stack, array $arguments, bool $inParts): void
     {
         $requestId = strtolower((string) $arguments['request_id']);
+        if (DB::table('dam_creative_hub_saves')->where('admin_id', (int) $actor->id)->where('request_id', $requestId)->whereNotNull('asset_file_id')->exists()) {
+            return;
+        }
         $opened = ChunkUpload::query()->where('attach_asset_id', (int) $stack->id)
             ->whereIn('upload_tracker_id', UploadTracker::query()->where('uuid', self::saveTrackerUuid(actor: $actor, requestId: $requestId))->where('user_id', (int) $actor->id)->select('id'))
-            ->orderByDesc('id')->first();
-        $finished = DB::table('dam_creative_hub_saves')->where('admin_id', (int) $actor->id)
-            ->where('request_id', $requestId)->whereNotNull('asset_file_id')->exists();
-        if (! $finished && $opened === null) {
+            ->exists();
+        if (! $opened) {
             $this->designs->check(stack: $stack, named: $arguments['design'] ?? null);
         }
-
-        return $opened;
+        abort_if($opened && ! $inParts, 409, self::REQUEST_IN_PARTS);
     }
 
     /**
@@ -748,7 +748,7 @@ class LibraryOperations
             $stack = $this->access->for(context: AccessContext::forAdmin(admin: $actor, purpose: AccessContext::PURPOSE_EDIT), asset: (int) $arguments['stack_asset_id'])->allowedOrFail();
             abort_if($stack->isMerged(), 409);
             abort_if(($arguments['title'] ?? '') !== '', 422, 'title names a new asset. To rename the stack asset, use library_update.');
-            $this->checkDesign(actor: $actor, stack: $stack, arguments: $arguments);
+            $this->checkDesign(actor: $actor, stack: $stack, arguments: $arguments, inParts: true);
         } else {
             abort_unless($this->can(actor: $actor, permission: 'dam.asset.upload'), 403);
             $folder = Directory::query()->findOrFail((int) $arguments['folder_id']);

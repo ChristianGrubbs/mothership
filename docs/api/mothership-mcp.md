@@ -190,9 +190,10 @@ long as copying and hashing the file once. While it runs the answer is 202 (`que
   `name`, `renamed_from` (when the stack had another file of that name), `sha256`, `size`, `source_sha256`,
   `source_size`, `stack: true`, `cover_changed: false`, `design` (the stack's design as the save finished, null when
   none), `tags`, `derived_from`, `url`, `note`, `replayed`.
-- `replayed` is `false` the first time and `true` on every later call with that `request_id`, which always answers
-  the same result. A stack save replays the result it recorded, word for word, so one recorded before stacks had a
-  design has no `design` field.
+- `replayed` is `false` the first time and `true` on every later call with that `request_id`. A stack save replays
+  the result it recorded, word for word, so one recorded before stacks had a design has no `design` field. A
+  new-asset replay names the same asset and describes it as it is now, so its `title`, `design` and `tags` reflect
+  later edits.
 - **422** `{"error": "..."}`: the save is refused and nothing was published, for example
   `The upload failed (unplayable: IMG_0412.MOV cannot be played: it has no moov box, the index a finished render
   writes last.), so nothing was saved. Save again with a new request_id.` Codes in that sentence:
@@ -201,8 +202,9 @@ long as copying and hashing the file once. While it runs the answer is 202 (`que
   finished expires after `DAM_UPLOAD_STALE_HOURS` (12 by default): its parts are removed by the hourly
   `dam:uploads:expire`, and the `request_id` then answers 422 `The upload for this request_id was expired before it
   finished, …`. Start again with a new `request_id`.
-- **409**: the `request_id` was already used for other bytes, another name or another destination; or the stack has a
-  design recorded and the save names a different one or none (the error says which).
+- **409**: the `request_id` was already used for other bytes, another name or another destination; or it belongs to
+  a save in parts into the stack that has not recorded its result and this call came in one request; or the stack has
+  a design recorded and the save names a different one or none (the error says which).
 - **403** `{"error": "This action is unauthorized"}`: the key lacks `api.dam.assets.upload`, or the admin lacks a
   permission above. **404** `{"error": "Not found."}`: the folder or stack asset is missing or hidden.
 
@@ -329,10 +331,12 @@ which groups several assets under one product or campaign.
 - **Asked once, when the save starts.** The check is a guard against misfiled saves, not an access rule: the account
   that may save may also correct the design. So a save is asked once, before its bytes move, and a design corrected
   with `library_update` while it is under way does not refuse it. For a save in parts that moment is the call that
-  opens the upload: the later calls, which only report or finish that same file's upload, are not asked again. The
-  `request_id` of an open upload carries only that same file past the check, in parts or in one request: another
-  file under it is a changed request (409). The replay of a save that already finished answers its receipt the same
-  way, so it still answers after the stack's design was changed.
+  opens the upload: the later calls, which only report or finish that same file's upload, are not asked again, and
+  another file under that `request_id` is a changed request (409). Until the save in parts records its result its
+  `request_id` is its own: a call in one request under it is refused with 409 before anything is staged, whatever
+  file or design it names, because attaching there would add a second member beside the one the upload stores.
+  Finish the save in parts, or use a new `request_id`. The replay of a save that already finished answers its
+  receipt in either transport, so it still answers after the stack's design was changed.
 - **A new asset's design** is recorded when its save finishes, in the step that records its title, tags and library
   record. A save in parts whose last call never came leaves an asset with none of them; the same `request_id`
   finishes it.

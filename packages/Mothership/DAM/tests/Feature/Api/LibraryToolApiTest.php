@@ -571,31 +571,29 @@ it('asks a save in parts for the stack\'s design once, when its upload opens, so
         ->and($members())->toBe($before + 2)
         ->and(chunkedSave($this->headers, $arguments, $name, $chunked)->assertOk()->json('result'))->toMatchArray(['file_id' => $second['file_id'], 'replayed' => true]);
 
-    // Sent again in one request after it was attached and the design corrected: the same file under the same
-    // request_id is still this save, and it is in the stack once.
+    // Until a save in parts records its result its request_id is its own. Sent in one request under it, the same
+    // file is refused before anything is staged (attaching would add a second member and take the receipt), and so
+    // is another file, whatever design it names. The save in parts then records the member the finalize job attached.
     [$name, $bytes, $arguments, $chunked] = $file('south-front-fog.png', 44, 'South front');
     $pending = chunkedSave($this->headers, $arguments, $name, $chunked)->assertStatus(202)->json('upload');
-    sendSaveParts($pending, $bytes, $this->headers);
-    $correct('South elevation');
-    $third = ($this->send)('admin.api.dam.library_tools.save', $arguments, $arguments['local_path'])->assertOk()->json('result');
-    expect($third)->toMatchArray(['asset_id' => $stack, 'stack' => true, 'design' => 'South elevation'])
-        ->and($members())->toBe($before + 3)
-        ->and(chunkedSave($this->headers, $arguments, $name, $chunked)->assertOk()->json('result'))->toMatchArray(['file_id' => $third['file_id'], 'replayed' => true]);
-
-    // An open upload carries no other file past the check, in parts or in one request, whatever design it names:
-    // under that request_id it is a changed request, and the upload's own file can still finish.
-    [$name, $bytes, $arguments, $chunked] = $file('south-front-snow.png', 48, 'South elevation');
-    $pending = chunkedSave($this->headers, $arguments, $name, $chunked)->assertStatus(202)->json('upload');
+    $inParts = 'This request_id belongs to a save in parts into this stack that has not recorded its result. Finish that save in parts with the same file, or use a new request_id for a new save. This call stored nothing.';
     $changed = 'This request_id was already used for a different file or destination. Use a new request_id for a new save.';
-    foreach (['Plaza trees', 'South elevation'] as $design) {
+    foreach (['Plaza trees', 'South front'] as $design) {
         [$otherName, , $other, $otherChunked] = $file('plaza-trees.png', 56, $design);
         chunkedSave($this->headers, ['request_id' => $arguments['request_id']] + $other, $otherName, $otherChunked)->assertStatus(409)->assertJsonPath('error', $changed);
-        ($this->send)('admin.api.dam.library_tools.save', ['request_id' => $arguments['request_id']] + $other, $other['local_path'])->assertStatus(409)->assertJsonPath('error', $changed);
+        ($this->send)('admin.api.dam.library_tools.save', ['request_id' => $arguments['request_id']] + $other, $other['local_path'])->assertStatus(409)->assertJsonPath('error', $inParts);
     }
-    expect($members())->toBe($before + 3);
     sendSaveParts($pending, $bytes, $this->headers);
-    expect(chunkedSave($this->headers, $arguments, $name, $chunked)->assertOk()->json('result'))->toMatchArray(['asset_id' => $stack, 'stack' => true, 'replayed' => false])
-        ->and($members())->toBe($before + 4);
+    $correct('South elevation');
+    ($this->send)('admin.api.dam.library_tools.save', $arguments, $arguments['local_path'])->assertStatus(409)->assertJsonPath('error', $inParts);
+    expect($members())->toBe($before + 3)
+        ->and(DB::table('dam_creative_hub_saves')->where('request_id', strtolower($arguments['request_id']))->exists())->toBeFalse();
+    $third = chunkedSave($this->headers, $arguments, $name, $chunked)->assertOk()->json('result');
+    expect($third)->toMatchArray(['asset_id' => $stack, 'stack' => true, 'design' => 'South elevation', 'replayed' => false])
+        ->and($members())->toBe($before + 3);
+    // Once recorded, the request_id replays its result in either transport.
+    expect(($this->send)('admin.api.dam.library_tools.save', $arguments, $arguments['local_path'])->assertOk()->json('result'))->toMatchArray(['file_id' => $third['file_id'], 'replayed' => true])
+        ->and($members())->toBe($before + 3);
 
     // A design cleared on the way leaves a receipt that states the stack as it is, not whether a check ran.
     [$name, $bytes, $arguments, $chunked] = $file('south-front-noon.png', 52, 'South elevation');
