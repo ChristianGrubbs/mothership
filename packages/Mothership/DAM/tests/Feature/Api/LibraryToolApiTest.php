@@ -571,16 +571,40 @@ it('asks a save in parts for the stack\'s design once, when its upload opens, so
         ->and($members())->toBe($before + 2)
         ->and(chunkedSave($this->headers, $arguments, $name, $chunked)->assertOk()->json('result'))->toMatchArray(['file_id' => $second['file_id'], 'replayed' => true]);
 
-    // An open upload carries no other save past the check: another file under its request_id is a changed request,
-    // and the same request_id in one request is asked like any save that starts.
-    [$name, $bytes, $arguments, $chunked] = $file('south-front-snow.png', 48, 'South front');
-    chunkedSave($this->headers, $arguments, $name, $chunked)->assertStatus(202);
-    [$otherName, , $other, $otherChunked] = $file('plaza-trees.png', 56, 'Plaza trees');
-    chunkedSave($this->headers, ['request_id' => $arguments['request_id']] + $other, $otherName, $otherChunked)->assertStatus(409)
-        ->assertJsonPath('error', 'This request_id was already used for a different file or destination. Use a new request_id for a new save.');
-    expect(($this->send)('admin.api.dam.library_tools.save', ['request_id' => $arguments['request_id']] + $other, $other['local_path'])->assertStatus(409)->json('error'))
-        ->toContain('this save names the design "Plaza trees"')
-        ->and($members())->toBe($before + 2);
+    // Sent again in one request after it was attached and the design corrected: the same file under the same
+    // request_id is still this save, and it is in the stack once.
+    [$name, $bytes, $arguments, $chunked] = $file('south-front-fog.png', 44, 'South front');
+    $pending = chunkedSave($this->headers, $arguments, $name, $chunked)->assertStatus(202)->json('upload');
+    sendSaveParts($pending, $bytes, $this->headers);
+    $correct('South elevation');
+    $third = ($this->send)('admin.api.dam.library_tools.save', $arguments, $arguments['local_path'])->assertOk()->json('result');
+    expect($third)->toMatchArray(['asset_id' => $stack, 'stack' => true, 'design' => 'South elevation'])
+        ->and($members())->toBe($before + 3)
+        ->and(chunkedSave($this->headers, $arguments, $name, $chunked)->assertOk()->json('result'))->toMatchArray(['file_id' => $third['file_id'], 'replayed' => true]);
+
+    // An open upload carries no other file past the check, in parts or in one request, whatever design it names:
+    // under that request_id it is a changed request, and the upload's own file can still finish.
+    [$name, $bytes, $arguments, $chunked] = $file('south-front-snow.png', 48, 'South elevation');
+    $pending = chunkedSave($this->headers, $arguments, $name, $chunked)->assertStatus(202)->json('upload');
+    $changed = 'This request_id was already used for a different file or destination. Use a new request_id for a new save.';
+    foreach (['Plaza trees', 'South elevation'] as $design) {
+        [$otherName, , $other, $otherChunked] = $file('plaza-trees.png', 56, $design);
+        chunkedSave($this->headers, ['request_id' => $arguments['request_id']] + $other, $otherName, $otherChunked)->assertStatus(409)->assertJsonPath('error', $changed);
+        ($this->send)('admin.api.dam.library_tools.save', ['request_id' => $arguments['request_id']] + $other, $other['local_path'])->assertStatus(409)->assertJsonPath('error', $changed);
+    }
+    expect($members())->toBe($before + 3);
+    sendSaveParts($pending, $bytes, $this->headers);
+    expect(chunkedSave($this->headers, $arguments, $name, $chunked)->assertOk()->json('result'))->toMatchArray(['asset_id' => $stack, 'stack' => true, 'replayed' => false])
+        ->and($members())->toBe($before + 4);
+
+    // A design cleared on the way leaves a receipt that states the stack as it is, not whether a check ran.
+    [$name, $bytes, $arguments, $chunked] = $file('south-front-noon.png', 52, 'South elevation');
+    $pending = chunkedSave($this->headers, $arguments, $name, $chunked)->assertStatus(202)->json('upload');
+    $correct('');
+    sendSaveParts($pending, $bytes, $this->headers);
+    $cleared = chunkedSave($this->headers, $arguments, $name, $chunked)->assertOk()->json('result');
+    expect($cleared['design'])->toBeNull()
+        ->and($cleared['note'])->toContain('This stack has no design recorded, so the design this save named is not kept')->not->toContain('checked');
 });
 
 it('saves a large file into a stack through library_save in parts, resends a part safely, then replays the request_id', function () {

@@ -650,9 +650,14 @@ class LibraryOperations
             $stack = $this->access->for(context: AccessContext::forAdmin(admin: $actor, purpose: AccessContext::PURPOSE_EDIT), asset: (int) $arguments['stack_asset_id'])->allowedOrFail();
             abort_if($stack->isMerged(), 409);
             abort_if(($arguments['title'] ?? '') !== '', 422, 'title names a new asset. To rename the stack asset, use library_update.');
-            $this->checkDesign(actor: $actor, stack: $stack, arguments: $arguments);
+            $opened = $this->checkDesign(actor: $actor, stack: $stack, arguments: $arguments);
 
-            return $this->withStagedFile(source: $source, size: $size, name: $arguments['name'] ?? null, use: fn (UploadedFile $file, string $name, string $sha256) => $this->saveStackFile(actor: $actor, stack: $stack, arguments: $arguments, file: $file, name: $name, sha256: $sha256, size: $size, app: $app, record: $record, references: $references));
+            return $this->withStagedFile(source: $source, size: $size, name: $arguments['name'] ?? null, use: function (UploadedFile $file, string $name, string $sha256) use ($actor, $stack, $arguments, $size, $app, $record, $references, $opened): array {
+                // The request_id of a save in parts carries only that same file past the check, whichever way it is sent.
+                abort_if($opened !== null && ($opened->original_name !== $name || (int) $opened->expected_bytes !== $size || ! hash_equals((string) $opened->source_fingerprint, $sha256)), 409, self::REQUEST_CHANGED);
+
+                return $this->saveStackFile(actor: $actor, stack: $stack, arguments: $arguments, file: $file, name: $name, sha256: $sha256, size: $size, app: $app, record: $record, references: $references);
+            });
         }
         abort_unless($this->can(actor: $actor, permission: 'dam.asset.upload'), 403);
         $folder = Directory::query()->findOrFail((int) $arguments['folder_id']);
@@ -692,22 +697,26 @@ class LibraryOperations
      * recorded refuses a save that names a different one, or none.
      *
      * A save is asked once, when it starts. The replay of a save that already finished is not asked again, so it
-     * answers its receipt even after the stack's design was changed. Nor are the later calls of a save in parts
-     * ($inParts) once its upload into this stack is open: they only report or finish that upload, which
-     * stackChunkUpload holds to the same file, so a design corrected while the parts go up cannot strand a file the
-     * finalize job has attached, or answer "Nothing was saved" for one that is in the stack.
+     * answers its receipt even after the stack's design was changed. Nor is a call under the request_id of a save in
+     * parts whose upload into this stack is open: it was asked when that upload opened, and its later calls only
+     * report or finish it, so a design corrected while the parts go up cannot strand a file the finalize job has
+     * attached, or answer "Nothing was saved" for one that is in the stack. That upload is returned, because the
+     * request_id carries only its own file past the check: stackChunkUpload holds a save in parts to it, and save()
+     * a save in one request.
      */
-    private function checkDesign(Admin $actor, Asset $stack, array $arguments, bool $inParts = false): void
+    private function checkDesign(Admin $actor, Asset $stack, array $arguments): ?ChunkUpload
     {
         $requestId = strtolower((string) $arguments['request_id']);
+        $opened = ChunkUpload::query()->where('attach_asset_id', (int) $stack->id)
+            ->whereIn('upload_tracker_id', UploadTracker::query()->where('uuid', self::saveTrackerUuid(actor: $actor, requestId: $requestId))->where('user_id', (int) $actor->id)->select('id'))
+            ->orderByDesc('id')->first();
         $finished = DB::table('dam_creative_hub_saves')->where('admin_id', (int) $actor->id)
             ->where('request_id', $requestId)->whereNotNull('asset_file_id')->exists();
-        $opened = $inParts && ChunkUpload::query()->where('attach_asset_id', (int) $stack->id)
-            ->whereIn('upload_tracker_id', UploadTracker::query()->where('uuid', self::saveTrackerUuid(actor: $actor, requestId: $requestId))->where('user_id', (int) $actor->id)->select('id'))
-            ->exists();
-        if (! $finished && ! $opened) {
+        if (! $finished && $opened === null) {
             $this->designs->check(stack: $stack, named: $arguments['design'] ?? null);
         }
+
+        return $opened;
     }
 
     /**
@@ -739,7 +748,7 @@ class LibraryOperations
             $stack = $this->access->for(context: AccessContext::forAdmin(admin: $actor, purpose: AccessContext::PURPOSE_EDIT), asset: (int) $arguments['stack_asset_id'])->allowedOrFail();
             abort_if($stack->isMerged(), 409);
             abort_if(($arguments['title'] ?? '') !== '', 422, 'title names a new asset. To rename the stack asset, use library_update.');
-            $this->checkDesign(actor: $actor, stack: $stack, arguments: $arguments, inParts: true);
+            $this->checkDesign(actor: $actor, stack: $stack, arguments: $arguments);
         } else {
             abort_unless($this->can(actor: $actor, permission: 'dam.asset.upload'), 403);
             $folder = Directory::query()->findOrFail((int) $arguments['folder_id']);
@@ -1298,7 +1307,7 @@ class LibraryOperations
             'stack'         => true, 'cover_changed' => false, 'design' => $stack->stack_design, 'tags' => $tags, 'derived_from' => $derivedFrom, 'url' => route('admin.dam.assets.edit', $stack->id),
             ...($label !== $name ? ['renamed_from' => $name] : []),
             'note'          => 'Added to the stack; cover unchanged. Changing the cover is a Library action in The Mothership.'.($label !== $name ? ' The stack already had a different file named '.$name.', so this one is '.$label.'.' : '')
-                .($stack->stack_design === null && StackDesign::clean(design: $arguments['design'] ?? null) !== null ? ' This stack has no design recorded, so the design this save named was not checked or kept; record one with library_update.' : ''),
+                .($stack->stack_design === null && StackDesign::clean(design: $arguments['design'] ?? null) !== null ? ' This stack has no design recorded, so the design this save named is not kept; record one with library_update.' : ''),
         ];
     }
 

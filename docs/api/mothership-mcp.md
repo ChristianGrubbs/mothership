@@ -184,13 +184,15 @@ is harmless.
 long as copying and hashing the file once. While it runs the answer is 202 (`queued`, then `assembling`). Then:
 
 - **200, a new asset**: `{"result": {...}}`, the same result as a save in one request:
-  `asset_id`, `name`, `renamed_from` (when the folder already had that name), `title`, `folder_id`, `sha256`,
-  `size`, `source_sha256`, `source_size`, `tags`, `derived_from`, `replayed`, `url`, `next`.
+  `asset_id`, `name`, `renamed_from` (when the folder already had that name), `title`, `design`, `folder_id`,
+  `sha256`, `size`, `source_sha256`, `source_size`, `tags`, `derived_from`, `replayed`, `url`, `next`.
 - **200, a stack member**: `{"result": {...}}` with `asset_id` (the stack asset), `file_id` (the new member),
   `name`, `renamed_from` (when the stack had another file of that name), `sha256`, `size`, `source_sha256`,
-  `source_size`, `stack: true`, `cover_changed: false`, `tags`, `derived_from`, `url`, `note`, `replayed`.
+  `source_size`, `stack: true`, `cover_changed: false`, `design` (the stack's design as the save finished, null when
+  none), `tags`, `derived_from`, `url`, `note`, `replayed`.
 - `replayed` is `false` the first time and `true` on every later call with that `request_id`, which always answers
-  the same result.
+  the same result. A stack save replays the result it recorded, word for word, so one recorded before stacks had a
+  design has no `design` field.
 - **422** `{"error": "..."}`: the save is refused and nothing was published, for example
   `The upload failed (unplayable: IMG_0412.MOV cannot be played: it has no moov box, the index a finished render
   writes last.), so nothing was saved. Save again with a new request_id.` Codes in that sentence:
@@ -323,13 +325,14 @@ which groups several assets under one product or campaign.
   A save that names none reads "… and this save names no design. Pass design "South front" when this file is a
   revision or variant of that design. …". Leaving the argument out is therefore no way past the check.
 - **No design recorded.** The stack takes files exactly as before. A save that names a design joins too; the design is
-  not checked or kept, and the result's `note` says so.
+  not kept, and the result's `note` says so.
 - **Asked once, when the save starts.** The check is a guard against misfiled saves, not an access rule: the account
   that may save may also correct the design. So a save is asked once, before its bytes move, and a design corrected
   with `library_update` while it is under way does not refuse it. For a save in parts that moment is the call that
   opens the upload: the later calls, which only report or finish that same file's upload, are not asked again. The
-  replay of a save that already finished answers its receipt the same way, so it still answers after the stack's
-  design was changed.
+  `request_id` of an open upload carries only that same file past the check, in parts or in one request: another
+  file under it is a changed request (409). The replay of a save that already finished answers its receipt the same
+  way, so it still answers after the stack's design was changed.
 - **A new asset's design** is recorded when its save finishes, in the step that records its title, tags and library
   record. A save in parts whose last call never came leaves an asset with none of them; the same `request_id`
   finishes it.
