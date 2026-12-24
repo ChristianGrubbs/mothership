@@ -1300,14 +1300,17 @@ class LibraryOperations
         // Links, like tags, describe the stack asset, and land with the member or not at all.
         $derivedFrom = $this->linkReferences(actor: $actor, assetId: (int) $stack->id, references: $references, producer: (string) $record['producer']);
         $object = $added->fileObject;
+        // As the stack stands now, read in the transaction that records the member: the save was asked when it
+        // started, and the design may have been corrected or cleared since.
+        $design = StackDesign::clean(design: Asset::query()->whereKey($stack->id)->value('stack_design'));
 
         return [
             'asset_id'      => (int) $stack->id, 'file_id' => (int) $added->id, 'name' => StackFileName::fileName(file: $added, asset: $stack),
             'sha256'        => (string) $object->sha256, 'size' => (int) $object->size, 'source_sha256' => $sha256, 'source_size' => $size,
-            'stack'         => true, 'cover_changed' => false, 'design' => $stack->stack_design, 'tags' => $tags, 'derived_from' => $derivedFrom, 'url' => route('admin.dam.assets.edit', $stack->id),
+            'stack'         => true, 'cover_changed' => false, 'design' => $design, 'tags' => $tags, 'derived_from' => $derivedFrom, 'url' => route('admin.dam.assets.edit', $stack->id),
             ...($label !== $name ? ['renamed_from' => $name] : []),
             'note'          => 'Added to the stack; cover unchanged. Changing the cover is a Library action in The Mothership.'.($label !== $name ? ' The stack already had a different file named '.$name.', so this one is '.$label.'.' : '')
-                .($stack->stack_design === null && StackDesign::clean(design: $arguments['design'] ?? null) !== null ? ' This stack has no design recorded, so the design this save named is not kept; record one with library_update.' : ''),
+                .($design === null && StackDesign::clean(design: $arguments['design'] ?? null) !== null ? ' This stack has no design recorded, so the design this save named is not kept; record one with library_update.' : ''),
         ];
     }
 

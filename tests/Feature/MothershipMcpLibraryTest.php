@@ -19,6 +19,7 @@ use Mothership\DAM\Models\AssetFile;
 use Mothership\DAM\Models\AssetRelationship;
 use Mothership\DAM\Models\Directory;
 use Mothership\DAM\Services\AttachmentLedger;
+use Mothership\DAM\Services\CreativeHub\CreativeHubSaver;
 use Mothership\DAM\Services\DirectoryPermissionService;
 use Mothership\DAM\Vectorization\Vectorizer;
 use Mothership\User\Models\Admin;
@@ -461,6 +462,18 @@ it('records the design of a new asset\'s stack and refuses a save into it that n
         ->and($error)->toContain('this save names no design')
         ->and($members())->toBe(2)
         ->and(DB::table('dam_creative_hub_saves')->where('asset_id', $cover['asset_id'])->whereNull('asset_file_id')->whereNull('evidence')->count())->toBe(0);
+
+    // A save is asked once, when it starts. A design corrected between that and the attach does not refuse it, and
+    // the receipt, like its replay, states the stack's design as the file went in.
+    $saver = app(CreativeHubSaver::class);
+    $saver->beforeStackWrite(fn () => Asset::query()->whereKey($cover['asset_id'])->update(['stack_design' => 'South elevation']));
+    app()->instance(CreativeHubSaver::class, $saver);
+    $arguments = ['local_path' => ($this->png)('south-front-dusk.png', 40), 'producer' => ['tool' => 'blender'], 'request_id' => (string) Str::uuid(), 'design' => 'South front'] + $stack;
+    $dusk = ($this->ok)('save', $arguments);
+    $saver->beforeStackWrite(null);
+    expect($dusk)->toMatchArray(['asset_id' => $cover['asset_id'], 'stack' => true, 'design' => 'South elevation', 'replayed' => false])
+        ->and(($this->ok)('save', $arguments))->toMatchArray(['file_id' => $dusk['file_id'], 'design' => 'South elevation', 'replayed' => true])
+        ->and($members())->toBe(3);
 });
 
 it('takes files into a stack with no design recorded as before, until library_update records one', function () {
