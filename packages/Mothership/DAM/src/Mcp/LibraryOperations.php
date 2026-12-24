@@ -35,6 +35,7 @@ use Mothership\DAM\Services\CreativeHub\CreativeHubSaver;
 use Mothership\DAM\Services\DirectoryPermissionService;
 use Mothership\DAM\Services\FolderAccessService;
 use Mothership\DAM\Services\Lineage;
+use Mothership\DAM\Services\Stack\StackDesign;
 use Mothership\DAM\Services\Stack\StackMembers;
 use Mothership\DAM\Services\Tags\AssetTagWriter;
 use Mothership\DAM\Support\ChunkUploadError;
@@ -77,6 +78,7 @@ class LibraryOperations
         private AssetTagWriter $tags,
         private ChunkUploadService $chunks,
         private AttachmentLedger $ledger,
+        private StackDesign $designs,
     ) {}
 
     /**
@@ -198,7 +200,7 @@ class LibraryOperations
         $limit = min(self::SEARCH_MAX, (int) ($arguments['limit'] ?? self::SEARCH_PAGE));
         $rows = $query->where('id', '>', $arguments['after_id'] ?? 0)->orderBy('id')->limit($limit + 1)
             ->with(['tags' => fn ($q) => $q->select('dam_tags.id', 'dam_tags.name')])
-            ->get(['id', 'file_name', 'title', 'file_type', 'extension', 'file_size', 'created_at']);
+            ->get(['id', 'file_name', 'title', 'file_type', 'extension', 'file_size', 'stack_design', 'created_at']);
         $page = $rows->take($limit);
         $producers = $this->producers(assetIds: $page->pluck('id')->all());
         $assets = [];
@@ -212,6 +214,7 @@ class LibraryOperations
                 'size'       => (int) $asset->file_size,
                 'tags'       => $asset->tags->pluck('name')->values()->all(),
                 'producer'   => $producers[(int) $asset->id] ?? null,
+                'design'     => $asset->stack_design,
                 'created_at' => $asset->created_at?->toIso8601String(),
             ];
         }
@@ -320,6 +323,7 @@ class LibraryOperations
             'height'      => $height,
             'has_proxy'   => $asset->publishedWebProxy() !== null,
             'stack_files' => $this->members->countForAsset(asset: $asset),
+            'design'      => $asset->stack_design,
             'merged'      => $asset->isMerged(),
             'folders'     => $folders,
             'tags'        => $asset->tags()->orderBy('dam_tags.name')->pluck('dam_tags.name')->values()->all(),
@@ -359,6 +363,7 @@ class LibraryOperations
 
         return [
             'asset_id'      => (int) $asset->id,
+            'design'        => $asset->stack_design,
             'merged'        => $asset->isMerged(),
             'files'         => $page->map(function (AssetFile $member) use ($asset, $producers): array {
                 $worker = (string) ($producers[$member->id] ?? '');
@@ -645,6 +650,7 @@ class LibraryOperations
             $stack = $this->access->for(context: AccessContext::forAdmin(admin: $actor, purpose: AccessContext::PURPOSE_EDIT), asset: (int) $arguments['stack_asset_id'])->allowedOrFail();
             abort_if($stack->isMerged(), 409);
             abort_if(($arguments['title'] ?? '') !== '', 422, 'title names a new asset. To rename the stack asset, use library_update.');
+            $this->checkDesign(actor: $actor, stack: $stack, arguments: $arguments);
 
             return $this->withStagedFile(source: $source, size: $size, name: $arguments['name'] ?? null, use: fn (UploadedFile $file, string $name, string $sha256) => $this->saveStackFile(actor: $actor, stack: $stack, arguments: $arguments, file: $file, name: $name, sha256: $sha256, size: $size, app: $app, record: $record, references: $references));
         }
@@ -682,6 +688,20 @@ class LibraryOperations
     }
 
     /**
+     * Asks the stack's design (StackDesign::check) of a save into it, before any bytes move: a stack whose design is
+     * recorded refuses a save that names a different one, or none. The replay of a save that already finished is not
+     * asked again, so it answers its receipt even after the stack's design was changed.
+     */
+    private function checkDesign(Admin $actor, Asset $stack, array $arguments): void
+    {
+        $finished = DB::table('dam_creative_hub_saves')->where('admin_id', (int) $actor->id)
+            ->where('request_id', strtolower((string) $arguments['request_id']))->whereNotNull('asset_file_id')->exists();
+        if (! $finished) {
+            $this->designs->check(stack: $stack, named: $arguments['design'] ?? null);
+        }
+    }
+
+    /**
      * library_save over REST for a file too large for one request (docs/api/mothership-mcp.md, "Large files"). The
      * launcher sends the arguments with the file's name, size, sha256 and modification time, and the bytes go up in
      * parts through the REST chunked upload (docs/api/chunked-upload.md). The request_id names one create-only chunk
@@ -710,6 +730,7 @@ class LibraryOperations
             $stack = $this->access->for(context: AccessContext::forAdmin(admin: $actor, purpose: AccessContext::PURPOSE_EDIT), asset: (int) $arguments['stack_asset_id'])->allowedOrFail();
             abort_if($stack->isMerged(), 409);
             abort_if(($arguments['title'] ?? '') !== '', 422, 'title names a new asset. To rename the stack asset, use library_update.');
+            $this->checkDesign(actor: $actor, stack: $stack, arguments: $arguments);
         } else {
             abort_unless($this->can(actor: $actor, permission: 'dam.asset.upload'), 403);
             $folder = Directory::query()->findOrFail((int) $arguments['folder_id']);
@@ -1141,6 +1162,11 @@ class LibraryOperations
             if ($finalizing && ($arguments['title'] ?? '') !== '' && $asset->title !== $arguments['title']) {
                 $asset->forceFill(['title' => $arguments['title']])->save();
             }
+            // The new asset's stack starts with the design the save names; a save into it never changes that.
+            $design = StackDesign::clean(design: $arguments['design'] ?? null);
+            if ($finalizing && $design !== null && $asset->stack_design !== $design) {
+                $asset->forceFill(['stack_design' => $design])->save();
+            }
 
             return [
                 $this->addTags(asset: $asset, names: $finalizing ? ($arguments['tags'] ?? []) : [], actor: $actor),
@@ -1157,6 +1183,7 @@ class LibraryOperations
             'name'          => $asset->file_name,
             ...$renamed,
             'title'         => $asset->title,
+            'design'        => $asset->stack_design,
             'folder_id'     => (int) $arguments['folder_id'],
             'sha256'        => (string) $object->sha256,
             'size'          => (int) $object->size,
@@ -1166,7 +1193,8 @@ class LibraryOperations
             'derived_from'  => $derivedFrom,
             'replayed'      => $replayed,
             'url'           => route('admin.dam.assets.edit', $asset->id),
-            'next'          => 'To keep the editable source file and other exports with this asset, save each with library_save and stack_asset_id='.(int) $asset->id.'.',
+            'next'          => 'To keep the editable source file and other exports with this asset, save each with library_save and stack_asset_id='.(int) $asset->id
+                .($asset->stack_design !== null ? ', passing design "'.$asset->stack_design.'"' : '').'. A different part of the project is a new asset with folder_id, not another file here.',
         ];
     }
 
@@ -1252,9 +1280,10 @@ class LibraryOperations
         return [
             'asset_id'      => (int) $stack->id, 'file_id' => (int) $added->id, 'name' => StackFileName::fileName(file: $added, asset: $stack),
             'sha256'        => (string) $object->sha256, 'size' => (int) $object->size, 'source_sha256' => $sha256, 'source_size' => $size,
-            'stack'         => true, 'cover_changed' => false, 'tags' => $tags, 'derived_from' => $derivedFrom, 'url' => route('admin.dam.assets.edit', $stack->id),
+            'stack'         => true, 'cover_changed' => false, 'design' => $stack->stack_design, 'tags' => $tags, 'derived_from' => $derivedFrom, 'url' => route('admin.dam.assets.edit', $stack->id),
             ...($label !== $name ? ['renamed_from' => $name] : []),
-            'note'          => 'Added to the stack; cover unchanged. Changing the cover is a Library action in The Mothership.'.($label !== $name ? ' The stack already had a different file named '.$name.', so this one is '.$label.'.' : ''),
+            'note'          => 'Added to the stack; cover unchanged. Changing the cover is a Library action in The Mothership.'.($label !== $name ? ' The stack already had a different file named '.$name.', so this one is '.$label.'.' : '')
+                .($stack->stack_design === null && StackDesign::clean(design: $arguments['design'] ?? null) !== null ? ' This stack has no design recorded, so the design this save named was not checked or kept; record one with library_update.' : ''),
         ];
     }
 
@@ -1291,15 +1320,20 @@ class LibraryOperations
         $title = $arguments['title'] ?? null;
         $add = $arguments['tags_add'] ?? [];
         $remove = $arguments['tags_remove'] ?? [];
-        if ($title === null && $add === [] && $remove === []) {
-            throw new LibraryFailure('Nothing to change: pass title, tags_add or tags_remove.');
+        $setsDesign = array_key_exists('design', $arguments);
+        if ($title === null && $add === [] && $remove === [] && ! $setsDesign) {
+            throw new LibraryFailure('Nothing to change: pass title, design, tags_add or tags_remove.');
         }
-        abort_unless($title === null || $this->can(actor: $actor, permission: 'dam.asset.update'), 403);
+        abort_unless(($title === null && ! $setsDesign) || $this->can(actor: $actor, permission: 'dam.asset.update'), 403);
         abort_unless(($add === [] && $remove === []) || $this->can(actor: $actor, permission: 'dam.asset.tag'), 403);
         $asset = $this->access->for(context: AccessContext::forAdmin(admin: $actor, purpose: AccessContext::PURPOSE_EDIT), asset: (int) $arguments['asset_id'])->allowedOrFail();
         abort_if($asset->isMerged(), 409);
         if ($title !== null && $asset->title !== $title) {
             $asset->forceFill(['title' => $title])->save();
+        }
+        if ($setsDesign) {
+            // An empty design clears it: the stack then takes files without a design check, as it did before one was set.
+            $this->designs->set(asset: $asset, design: (string) $arguments['design']);
         }
         $this->addTags(asset: $asset, names: $add, actor: $actor);
         foreach ($remove as $name) {
@@ -1314,6 +1348,7 @@ class LibraryOperations
         return [
             'asset_id' => (int) $asset->id,
             'title'    => $asset->title,
+            'design'   => $asset->stack_design,
             'tags'     => $asset->tags()->orderBy('dam_tags.name')->pluck('dam_tags.name')->values()->all(),
         ];
     }

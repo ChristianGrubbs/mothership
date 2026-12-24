@@ -131,7 +131,8 @@ decides the part size (`chunk_size`, 32 MiB by default), so a client reads it fr
   - `producer`: `{"tool": "filmcraft-duo", "app": ..., "version": ...}`; `tool` is required.
   - Either `folder_id` (a new asset) or `stack_asset_id` (a new member of that asset's stack).
   - Optional, as for any save: `name` (overrides the file name; must carry an extension), `title` (new asset only),
-    `tags`, `provenance`, `notes`, `evidence`.
+    `design` (see "One design per stack"; required when the stack has a design recorded), `tags`, `provenance`,
+    `notes`, `evidence`.
 - `upload`: `{"name": "IMG_0412.MOV", "chunked": {"size": 4294967296, "sha256": "<64 hex>", "last_modified": 1788864000000}}`.
   `size` is in bytes (an integer above 0), `sha256` is of the whole file, `last_modified` is in milliseconds (an
   integer, 0 when unknown). The three must stay the same on every call for this `request_id`.
@@ -198,7 +199,8 @@ long as copying and hashing the file once. While it runs the answer is 202 (`que
   finished expires after `DAM_UPLOAD_STALE_HOURS` (12 by default): its parts are removed by the hourly
   `dam:uploads:expire`, and the `request_id` then answers 422 `The upload for this request_id was expired before it
   finished, …`. Start again with a new `request_id`.
-- **409**: the `request_id` was already used for other bytes, another name or another destination.
+- **409**: the `request_id` was already used for other bytes, another name or another destination; or the stack has a
+  design recorded and the save names a different one or none (the error says which).
 - **403** `{"error": "This action is unauthorized"}`: the key lacks `api.dam.assets.upload`, or the admin lacks a
   permission above. **404** `{"error": "Not found."}`: the folder or stack asset is missing or hidden.
 
@@ -277,14 +279,14 @@ A hidden asset or folder answers `Not found.` exactly like a missing one.
 
 | Tool | Does | Needs |
 | --- | --- | --- |
-| `library_search` | Finds assets by file name, title or tag name (`query`, either case), and by `extension`, `kind` (`file_type`: image, video, audio, document, 3d ...), exact `tag`, `folder_id` and `producer`. Pages by `after_id`/`next_after_id`, `limit` up to 100. | `dam.asset`; the Library's listing rule |
+| `library_search` | Finds assets by file name, title or tag name (`query`, either case), and by `extension`, `kind` (`file_type`: image, video, audio, document, 3d ...), exact `tag`, `folder_id` and `producer`. Each asset carries `design`, the design recorded for its stack (null when none). Pages by `after_id`/`next_after_id`, `limit` up to 100. | `dam.asset`; the Library's listing rule |
 | `library_list_folders` | Folders the account can open; `parent_id`, `name`, pages of 500. | folder access |
 | `library_create_folder` | A subfolder under `parent_id`, as the Library's New folder makes it (the creator keeps access to it). An existing visible folder of that name (either case) under the same parent is returned with `created: false`. | `dam.directory.store`; access to the parent |
-| `library_get_asset` | Title, file name, kind, size, sha256 and pixel size of the main file, folders, tags, stack size, `has_proxy`, and the producer, provenance and notes recorded by `library_save`. | `dam.asset`; the listing rule |
-| `library_list_stack` | Returns `file_id`, `label`, `extension`, `size`, `sha256`, `is_cover` and `producer`. Filters by `extension` and `name`. Pages default to 50 files and accept `limit` from 1 to 250. | `dam.asset.download` and download access |
+| `library_get_asset` | Title, file name, kind, size, sha256 and pixel size of the main file, folders, tags, stack size, `design` (the design recorded for its stack, null when none), `has_proxy`, and the producer, provenance and notes recorded by `library_save`. | `dam.asset`; the listing rule |
+| `library_list_stack` | Returns the stack's `design` (null when none) and, for each file, `file_id`, `label`, `extension`, `size`, `sha256`, `is_cover` and `producer`. Filters by `extension` and `name`. Pages default to 50 files and accept `limit` from 1 to 250. | `dam.asset.download` and download access |
 | `library_fetch` | Copies the main file, one stack file (`file_id`) or a video's 1080p web proxy (`proxy: true`) into `dest_dir`. Returns `path`, `sha256`, `size` and pixel size. | `dam.asset.download`; download access |
-| `library_save` | Saves a local file (`local_path`) as a new asset in `folder_id`, or as a new member of `stack_asset_id`'s stack (cover unchanged). Records `producer`, `provenance`, `notes` and `evidence`; sets `title` (new asset only) and `tags` (on the new asset, or on the stack asset). | new asset: `dam.asset.upload` and access to the folder; stack: `dam.asset.files.store`, `dam.asset.edit` and edit access; tags: `dam.asset.tag` |
-| `library_update` | Changes `title`, adds `tags_add`, removes `tags_remove` (recorded as a removal, so automatic tagging does not restore it). | title: `dam.asset.update`; tags: `dam.asset.tag`; edit access |
+| `library_save` | Saves a local file (`local_path`) as a new asset in `folder_id`, or as a new member of `stack_asset_id`'s stack (cover unchanged). Records `producer`, `provenance`, `notes` and `evidence`; sets `title` (new asset only) and `tags` (on the new asset, or on the stack asset). `design` names the one area or view the file shows: with `folder_id` it is recorded for the new asset's stack, and with `stack_asset_id` it is checked against the stack's recorded design (see "One design per stack"). | new asset: `dam.asset.upload` and access to the folder; stack: `dam.asset.files.store`, `dam.asset.edit` and edit access; tags: `dam.asset.tag` |
+| `library_update` | Changes `title`, records the stack's `design` (an empty string clears it), adds `tags_add`, removes `tags_remove` (recorded as a removal, so automatic tagging does not restore it). | title and design: `dam.asset.update`; tags: `dam.asset.tag`; edit access |
 | `library_vectorize` | Converts a raster image to SVG and PDF through Image Vectorization: `asset_id` plus `format` files the chosen format onto that asset as an output file; `local_path` alone is a one-off filed nowhere. `request_id` (UUID, required) replays. Returns the queued conversion (`id`, `status`, `kind`, `charged`). Limits and allowance as in `docs/ops/image-vectorization.md`. | the Image Vectorization Home tool; filed: `dam.asset.edit`, `dam.asset.files` and edit access |
 | `library_vectorization` | Reads a conversion the account started (`id`): status, `formats`, `output`. With `format` (svg or pdf) copies a completed result into `dest_dir` like `library_fetch`. | the Image Vectorization Home tool; the account's own conversion |
 | `library_set_cover` | Makes one stack file (`file_id` from `library_list_stack`) the asset's cover, as the Files tab's Make cover does (`AttachmentLedger::promote`). The old cover stays in the stack and every `file_id` is kept. Returns `cover_file_id`, `previous_cover_file_id` and `changed` (false when it already was the cover). A file replaced by a newer revision since it was listed is refused (409). For a new image, save it into the stack with `library_save` first. | `dam.asset.edit` and `dam.asset.update`; edit access |
@@ -294,6 +296,38 @@ A hidden asset or folder answers `Not found.` exactly like a missing one.
 | `library_restore` | Brings one asset back from Trash to its old folder (or the Library root), renaming it `name(1).ext` when the name was taken. | `dam.trash.restore`; edit access |
 
 Saves and fetches never overwrite anything. `library_remove_stack_file` is the only tool that deletes for good; `library_trash` is undone by `library_restore` for 30 days. Permanent deletion of a whole asset (purging it from Trash) stays with the Library and the REST `DELETE trash/{id}`.
+
+### One design per stack
+
+A stack holds one design: one area or view of a project ("South front", "Logo lockup"), with its revisions and
+variants. Another part of the same project is another asset. The design is a short name (up to 120 characters)
+recorded on the stack's asset (`dam_assets.stack_design`, `Services/Stack/StackDesign`). It is not the stack key,
+which groups several assets under one product or campaign.
+
+- **Recording it.** `library_save` with `folder_id` and `design` records it on the new asset. `library_update` with
+  `design` records or corrects it on an existing one, and an empty string clears it. A save into a stack never changes
+  it. No existing stack was given a design: each has none until a tool records one.
+- **Reading it.** `library_get_asset`, `library_list_stack`, `library_search` and the save and update results return it
+  as `design`. Over REST, `GET assets/{id}` returns it as `data.asset.stack_design` and `GET assets/{asset}/files` as
+  `data.design`.
+- **The check.** Once a design is recorded, a save into that stack must name it: `library_save` with `stack_asset_id`
+  and `design`, in one request or in parts, and the REST attach `POST assets/{asset}/files` with the form field
+  `design`. Names match whatever their case, and spaces, hyphens and underscores count alike ("South front",
+  `south-front`). A save that names a different design, or none, is refused with 409 before anything is stored, and for
+  a save in parts before an upload is opened:
+
+  > The stack of asset 412 holds the design "South front", and this save names the design "Plaza trees". A stack holds
+  > one design, with its revisions and variants: save a different part of the project as a new asset, with its own
+  > design. Nothing was saved.
+
+  A save that names none reads "… and this save names no design. Pass design "South front" when this file is a
+  revision or variant of that design. …". Leaving the argument out is therefore no way past the check.
+- **No design recorded.** The stack takes files exactly as before. A save that names a design joins too; the design is
+  not checked or kept, and the result's `note` says so.
+- **Retries.** The replay of a save that already finished answers its receipt without being asked again, so it still
+  answers after the stack's design was changed.
+- **Not asked.** The Library's Files tab and the Creative Hub add files without naming a design. The check is for
+  tools and scripts, which is where a whole project used to end up in one stack.
 
 ### Files in and out
 

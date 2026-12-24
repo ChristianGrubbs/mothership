@@ -16,6 +16,7 @@ use Mothership\DAM\Services\AssetDeletionService;
 use Mothership\DAM\Services\AssetRelationshipService;
 use Mothership\DAM\Services\AssetStackService;
 use Mothership\DAM\Services\AttachmentLedger;
+use Mothership\DAM\Services\Stack\StackDesign;
 use Mothership\DAM\Traits\AssetAccessControl;
 
 /**
@@ -26,6 +27,10 @@ use Mothership\DAM\Traits\AssetAccessControl;
  * admin guard and so is always false here, and folder access is checked per asset. A hidden asset answers
  * 404, exactly like a missing one. Actions that answer with the files list check that list's rule before
  * writing (mutableAsset()).
+ *
+ * The attach also asks the stack's design (StackDesign): this route is how scripts and the command line add files,
+ * so a stack whose design is recorded takes a file only when the request names that design. The Files tab's own
+ * route does not ask.
  */
 class AttachmentController extends Controller
 {
@@ -36,14 +41,16 @@ class AttachmentController extends Controller
         protected AssetRelationshipService $relationships,
     ) {}
 
-    public function store(Request $request, int $asset): JsonResponse
+    public function store(Request $request, int $asset, StackDesign $designs): JsonResponse
     {
         $model = $this->damVisibleAssetOrFail($asset);
         $validated = $request->validate([
-            'file'  => ['required', 'file', 'max:'.AssetHelper::getMaxUploadSizeKb()],
-            'role'  => ['required', 'string', Rule::in(AssetFile::ATTACHABLE_ROLES)],
-            'label' => ['nullable', 'string', 'max:191'],
+            'file'   => ['required', 'file', 'max:'.AssetHelper::getMaxUploadSizeKb()],
+            'role'   => ['required', 'string', Rule::in(AssetFile::ATTACHABLE_ROLES)],
+            'label'  => ['nullable', 'string', 'max:191'],
+            'design' => ['nullable', 'string', 'max:'.StackDesign::MAX],
         ]);
+        $designs->check(stack: $model, named: $validated['design'] ?? null);
         $upload = $request->file('file');
         abort_if(AssetHelper::isForbiddenFile(
             extension: $upload->getClientOriginalExtension(),
@@ -55,7 +62,7 @@ class AttachmentController extends Controller
 
         $file = $this->ledger->attach(asset: $model, upload: $upload, role: $validated['role'], label: $validated['label'] ?? null);
 
-        return response()->json(['success' => true, 'data' => ['file' => $this->relationships->formatFile($file->load('attachment'), $model)]], 201);
+        return response()->json(['success' => true, 'data' => ['file' => $this->relationships->formatFile($file->load('attachment'), $model), 'design' => StackDesign::clean(design: $model->stack_design)]], 201);
     }
 
     public function destroy(int $asset, int $file): JsonResponse

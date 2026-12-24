@@ -7,7 +7,9 @@ namespace Mothership\DAM\Http\Controllers\API\Asset;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Mothership\Admin\Http\Controllers\Controller;
+use Mothership\DAM\Models\Asset;
 use Mothership\DAM\Services\AssetRelationshipService;
+use Mothership\DAM\Services\Stack\StackDesign;
 
 class AssetRelationshipController extends Controller
 {
@@ -48,7 +50,9 @@ class AssetRelationshipController extends Controller
         return response()->json([
             'success' => true,
             'data'    => [
-                'files' => $this->relationshipService->files($asset),
+                'files'  => $this->relationshipService->files($asset),
+                // The one design this asset's stack holds, when a tool recorded one (StackDesign).
+                'design' => StackDesign::clean(design: Asset::query()->whereKey($asset)->value('stack_design')),
             ],
         ]);
     }

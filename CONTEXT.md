@@ -155,6 +155,10 @@ Added 2026-10-16 from the code. Each entry names the class that owns the idea.
   a **stack basis** (`Asset::STACK_BASES`: `product`, `campaign`, `use_case`, `other`) and a **stack key** (the binding
   product name, SKU or campaign, 1 to 191 characters). Both null is a plain asset. `AssetStackService` sets and clears
   them; clearing the basis clears the key.
+- **Stack design** — the one area or view a stack's files show ("South front"), with its revisions and variants; a
+  different part of the project is another asset. Recorded on the asset (`stack_design`) by a tool, never by a save
+  into the stack, and never back-filled. Once recorded, a tool or script save into the stack that names a different
+  design, or none, is refused (`Services/Stack/StackDesign`). Not the stack key, which groups several assets.
 - **Attachment** — one file slot inside a stack (`Attachment`: role, label, position). Its `AssetFile` rows are its
   **revisions**, exactly one current; restoring an old revision appends a new one. Revisions never appear as sibling files.
 - **Representative** (also the cover) — the attachment whose current revision is the entry's thumbnail, preview and

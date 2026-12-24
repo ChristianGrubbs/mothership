@@ -429,6 +429,78 @@ it('creates a folder once and updates titles and tags', function () {
     expect($error)->toContain('Unknown tool argument');
 });
 
+it('records the design of a new asset\'s stack and refuses a save into it that names another design, or none', function () {
+    $save = fn (string $file, array $extra): array => ($this->call)('save', ['local_path' => ($this->png)($file, 16 + strlen($file)), 'producer' => ['tool' => 'blender'], 'request_id' => (string) Str::uuid(), ...$extra]);
+    [$cover] = $save('south-front.png', ['folder_id' => (int) $this->folder->id, 'design' => '  South   front ']);
+    $stack = ['stack_asset_id' => $cover['asset_id']];
+    $members = fn (): int => count(($this->ok)('list_stack', ['asset_id' => $cover['asset_id']])['files']);
+
+    expect($cover['design'])->toBe('South front')
+        ->and($cover['next'])->toContain('passing design "South front"')
+        ->and(($this->ok)('get_asset', ['asset_id' => $cover['asset_id']])['design'])->toBe('South front')
+        ->and(($this->ok)('list_stack', ['asset_id' => $cover['asset_id']])['design'])->toBe('South front')
+        ->and(($this->ok)('search', ['query' => 'south-front'])['assets'][0]['design'])->toBe('South front');
+
+    // The same design joins as before, whatever its case and however its words are joined.
+    [$variant, $error] = $save('south-front-night.png', $stack + ['design' => 'south-FRONT']);
+    expect($error)->toBeNull()
+        ->and($variant)->toMatchArray(['asset_id' => $cover['asset_id'], 'stack' => true, 'design' => 'South front', 'replayed' => false])
+        ->and($variant['note'])->not->toContain('no design recorded')
+        ->and($members())->toBe(2);
+
+    // Another design is refused in words that name both and say where the file goes instead.
+    [$refused, $error] = $save('plaza-trees.png', $stack + ['design' => 'Plaza trees']);
+    expect($refused)->toBeNull()
+        ->and($error)->toContain('The stack of asset '.$cover['asset_id'].' holds the design "South front"')
+        ->and($error)->toContain('this save names the design "Plaza trees"')
+        ->and($error)->toContain('save a different part of the project as a new asset')
+        ->and($error)->toContain('Nothing was saved');
+    // So is a save that names none: leaving the argument out is no way past the check.
+    [, $error] = $save('unnamed.png', $stack);
+    expect($error)->toContain('holds the design "South front"')
+        ->and($error)->toContain('this save names no design')
+        ->and($members())->toBe(2)
+        ->and(DB::table('dam_creative_hub_saves')->where('asset_id', $cover['asset_id'])->whereNull('asset_file_id')->whereNull('evidence')->count())->toBe(0);
+});
+
+it('takes files into a stack with no design recorded as before, until library_update records one', function () {
+    $save = fn (string $file, array $extra): array => ($this->call)('save', ['local_path' => ($this->png)($file, 16 + strlen($file)), 'producer' => ['tool' => 'blender'], 'request_id' => (string) Str::uuid(), ...$extra]);
+    [$cover] = $save('render.png', ['folder_id' => (int) $this->folder->id]);
+    $stack = ['stack_asset_id' => $cover['asset_id']];
+    $design = fn (): ?string => DB::table('dam_assets')->where('id', $cover['asset_id'])->value('stack_design');
+    expect($cover['design'])->toBeNull()->and($cover['next'])->not->toContain('passing design');
+
+    // No design recorded: a save joins whether it names a design or not, and naming one records nothing.
+    [$plain, $error] = $save('plain.png', $stack);
+    expect($error)->toBeNull()->and($plain)->toMatchArray(['stack' => true, 'design' => null]);
+    $named = ['local_path' => ($this->png)('named.png', 40), 'producer' => ['tool' => 'blender'], 'request_id' => (string) Str::uuid(), 'design' => 'Plaza trees'] + $stack;
+    $first = ($this->ok)('save', $named);
+    expect($first)->toMatchArray(['stack' => true, 'design' => null])
+        ->and($first['note'])->toContain('no design recorded')
+        ->and($design())->toBeNull();
+
+    // Recording one is its own act, and from then on the stack asks.
+    expect(($this->ok)('update', ['asset_id' => $cover['asset_id'], 'design' => 'North stand'])['design'])->toBe('North stand')
+        ->and($design())->toBe('North stand');
+    [, $error] = $save('plaza.png', $stack + ['design' => 'Plaza trees']);
+    expect($error)->toContain('holds the design "North stand"');
+    [$joined, $error] = $save('north-stand-dusk.png', $stack + ['design' => 'north_stand']);
+    expect($error)->toBeNull()->and($joined['design'])->toBe('North stand');
+    // The retry of a save that finished before the design was recorded still answers its receipt.
+    expect(($this->ok)('save', $named))->toMatchArray(['replayed' => true, 'file_id' => $first['file_id']]);
+
+    // Clearing it returns the stack to taking files without a check.
+    expect(($this->ok)('update', ['asset_id' => $cover['asset_id'], 'design' => ''])['design'])->toBeNull();
+    [$after, $error] = $save('anything.png', $stack + ['design' => 'Plaza trees']);
+    expect($error)->toBeNull()->and($after['stack'])->toBeTrue();
+
+    // Recording a design is a change of the asset: it needs the update permission.
+    $reader = hubMember($this->folder, [...HUB_MEMBER_KEYS, 'dam.asset.edit']);
+    config(['mothership-mcp.user_id' => (int) $reader->id]);
+    [, $error] = ($this->call)('update', ['asset_id' => $cover['asset_id'], 'design' => 'Mine now']);
+    expect($error)->toContain('cannot do this')->and($design())->toBeNull();
+});
+
 it('matches the tool list the Mac launcher answers with', function () {
     $manifest = json_decode((string) file_get_contents(base_path('tools/mcp-launcher/tools_manifest.json')), true, flags: JSON_THROW_ON_ERROR);
     $server = (new ReflectionClass(MothershipServer::class))->getDefaultProperties();

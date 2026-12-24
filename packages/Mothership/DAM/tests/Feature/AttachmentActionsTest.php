@@ -808,6 +808,36 @@ it('refuses before writing when the entry\'s first folder is not granted, in the
     expect(Attachment::find($alt['attachment_id'])->label)->toBe('alt.png');
 });
 
+it('asks the stack\'s design of a REST attach once one is recorded, and never of the Files tab', function () use ($attach) {
+    Queue::fake();
+    $headers = $this->getAuthenticationHeaders('custom', ['api.dam.assets.files.store', 'api.dam.assets.files.index']);
+    $id = $this->asset->id;
+    $send = fn (string $name, array $fields = []) => $this->withHeaders($headers)->post(route('admin.api.dam.assets.files.store', $id), [
+        'file' => UploadedFile::fake()->createWithContent($name, 'bytes of '.$name), 'role' => 'alternate', ...$fields,
+    ], ['Accept' => 'application/json']);
+    $current = fn (): int => AssetFile::where('dam_asset_id', $id)->where('is_current', true)->count();
+
+    // No design recorded: an attach behaves as before, whether or not it names one.
+    $send('plain.txt')->assertCreated()->assertJsonPath('data.design', null);
+    $send('named.txt', ['design' => 'Plaza trees'])->assertCreated()->assertJsonPath('data.design', null);
+    expect($this->asset->refresh()->stack_design)->toBeNull();
+
+    $this->asset->forceFill(['stack_design' => 'South front'])->save();
+    $before = $current();
+    $send('plaza.txt', ['design' => 'Plaza trees'])->assertStatus(409)
+        ->assertJsonPath('message', 'The stack of asset '.$id.' holds the design "South front", and this save names the design "Plaza trees". A stack holds one design, with its revisions and variants: save a different part of the project as a new asset, with its own design. Nothing was saved.');
+    expect($send('unnamed.txt')->assertStatus(409)->json('message'))->toContain('this save names no design')->toContain('Pass design "South front"');
+    expect($current())->toBe($before);
+    $send('south-front-v2.txt', ['design' => 'south_front'])->assertCreated()->assertJsonPath('data.design', 'South front');
+    expect($current())->toBe($before + 1);
+    $this->withHeaders($headers)->getJson(route('admin.api.dam.assets.files.index', $id))->assertOk()->assertJsonPath('data.design', 'South front');
+
+    // A person adding a file by hand in the Library names no design and is not asked for one.
+    $this->loginAsAdmin();
+    $attach($this, 'by-hand.txt', 'added in the Files tab');
+    expect($current())->toBe($before + 2);
+});
+
 it('does the same through REST: attach, promote, edit, reorder, stack and remove', function () {
     Queue::fake();
     $headers = $this->getAuthenticationHeaders('custom', [
