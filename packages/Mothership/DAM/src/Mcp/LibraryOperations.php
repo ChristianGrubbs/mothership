@@ -689,14 +689,23 @@ class LibraryOperations
 
     /**
      * Asks the stack's design (StackDesign::check) of a save into it, before any bytes move: a stack whose design is
-     * recorded refuses a save that names a different one, or none. The replay of a save that already finished is not
-     * asked again, so it answers its receipt even after the stack's design was changed.
+     * recorded refuses a save that names a different one, or none.
+     *
+     * A save is asked once, when it starts. The replay of a save that already finished is not asked again, so it
+     * answers its receipt even after the stack's design was changed. Nor are the later calls of a save in parts
+     * ($inParts) once its upload into this stack is open: they only report or finish that upload, which
+     * stackChunkUpload holds to the same file, so a design corrected while the parts go up cannot strand a file the
+     * finalize job has attached, or answer "Nothing was saved" for one that is in the stack.
      */
-    private function checkDesign(Admin $actor, Asset $stack, array $arguments): void
+    private function checkDesign(Admin $actor, Asset $stack, array $arguments, bool $inParts = false): void
     {
+        $requestId = strtolower((string) $arguments['request_id']);
         $finished = DB::table('dam_creative_hub_saves')->where('admin_id', (int) $actor->id)
-            ->where('request_id', strtolower((string) $arguments['request_id']))->whereNotNull('asset_file_id')->exists();
-        if (! $finished) {
+            ->where('request_id', $requestId)->whereNotNull('asset_file_id')->exists();
+        $opened = $inParts && ChunkUpload::query()->where('attach_asset_id', (int) $stack->id)
+            ->whereIn('upload_tracker_id', UploadTracker::query()->where('uuid', self::saveTrackerUuid(actor: $actor, requestId: $requestId))->where('user_id', (int) $actor->id)->select('id'))
+            ->exists();
+        if (! $finished && ! $opened) {
             $this->designs->check(stack: $stack, named: $arguments['design'] ?? null);
         }
     }
@@ -730,7 +739,7 @@ class LibraryOperations
             $stack = $this->access->for(context: AccessContext::forAdmin(admin: $actor, purpose: AccessContext::PURPOSE_EDIT), asset: (int) $arguments['stack_asset_id'])->allowedOrFail();
             abort_if($stack->isMerged(), 409);
             abort_if(($arguments['title'] ?? '') !== '', 422, 'title names a new asset. To rename the stack asset, use library_update.');
-            $this->checkDesign(actor: $actor, stack: $stack, arguments: $arguments);
+            $this->checkDesign(actor: $actor, stack: $stack, arguments: $arguments, inParts: true);
         } else {
             abort_unless($this->can(actor: $actor, permission: 'dam.asset.upload'), 403);
             $folder = Directory::query()->findOrFail((int) $arguments['folder_id']);
@@ -838,7 +847,7 @@ class LibraryOperations
      */
     private function saveTracker(Admin $actor, string $requestId, int $directoryId): UploadTracker
     {
-        $tracker = UploadTracker::query()->firstOrCreate(['uuid' => Uuid::uuid5(Uuid::NAMESPACE_URL, 'mothership:library-save:'.(int) $actor->id.':'.$requestId)->toString()], [
+        $tracker = UploadTracker::query()->firstOrCreate(['uuid' => self::saveTrackerUuid(actor: $actor, requestId: $requestId)], [
             'user_id'      => (int) $actor->id,
             'directory_id' => $directoryId,
             'state'        => UploadTracker::STATE_PROCESSING,
@@ -848,6 +857,12 @@ class LibraryOperations
         abort_if((int) $tracker->user_id !== (int) $actor->id, 409, self::REQUEST_CHANGED);
 
         return $tracker;
+    }
+
+    /** The uuid of the upload session a chunked save's request_id names for this account (saveTracker). */
+    private static function saveTrackerUuid(Admin $actor, string $requestId): string
+    {
+        return Uuid::uuid5(Uuid::NAMESPACE_URL, 'mothership:library-save:'.(int) $actor->id.':'.$requestId)->toString();
     }
 
     /** $upload, unless it ended without publishing (cancelled, expired or failed): then the save is refused. */

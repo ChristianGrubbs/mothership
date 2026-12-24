@@ -324,8 +324,17 @@ which groups several assets under one product or campaign.
   revision or variant of that design. …". Leaving the argument out is therefore no way past the check.
 - **No design recorded.** The stack takes files exactly as before. A save that names a design joins too; the design is
   not checked or kept, and the result's `note` says so.
-- **Retries.** The replay of a save that already finished answers its receipt without being asked again, so it still
-  answers after the stack's design was changed.
+- **Asked once, when the save starts.** The check is a guard against misfiled saves, not an access rule: the account
+  that may save may also correct the design. So a save is asked once, before its bytes move, and a design corrected
+  with `library_update` while it is under way does not refuse it. For a save in parts that moment is the call that
+  opens the upload: the later calls, which only report or finish that same file's upload, are not asked again. The
+  replay of a save that already finished answers its receipt the same way, so it still answers after the stack's
+  design was changed.
+- **A new asset's design** is recorded when its save finishes, in the step that records its title, tags and library
+  record. A save in parts whose last call never came leaves an asset with none of them; the same `request_id`
+  finishes it.
+- **After a refusal** nothing was saved and nothing is saved for you: save that file with a separate `library_save`
+  call, with `folder_id`, its own `design` and a fresh `request_id`.
 - **Not asked.** The Library's Files tab and the Creative Hub add files without naming a design. The check is for
   tools and scripts, which is where a whole project used to end up in one stack.
 

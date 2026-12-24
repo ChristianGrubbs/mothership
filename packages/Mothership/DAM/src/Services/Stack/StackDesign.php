@@ -18,6 +18,9 @@ use Mothership\DAM\Services\RoleBuilder;
  * A stack with no design recorded takes files as it always has. The Library's own Files tab and the Creative Hub are
  * not asked: a person adding a file by hand names no design.
  *
+ * It guards against misfiled saves; it is not an access rule, since the account that may save may also correct the
+ * design. So a save is asked once, when it starts, and a design corrected while it is under way does not refuse it.
+ *
  * It is not the stack key (`stack_key`, AssetStackService), which groups several assets under one product or campaign.
  */
 final class StackDesign
